@@ -1,0 +1,60 @@
+import express from "express";
+import cors from "cors";
+
+import { env } from "./config/env";
+
+import healthRoutes from "./modules/health/health.routes";
+import productRoutes from "./modules/products/products.routes";
+import aiRoutes from "./modules/ai/ai.routes";
+import paymentRoutes from "./modules/payments/payments.routes";
+import orderRoutes from "./modules/orders/orders.routes";
+import cartRoutes from "./modules/cart/cart.routes";
+import wishlistRoutes from "./modules/wishlist/wishlist.routes";
+import usersRoutes from "./modules/users/users.routes";
+import { errorHandler } from "./middleware/error-handler";
+import reviewsRoutes from "./modules/reviews/reviews.routes";
+
+export const app = express();
+
+app.use(
+  cors({
+    origin: env.CLIENT_URL,
+    credentials: true,
+  })
+);
+app.use("/api/users", usersRoutes);
+// Stripe Webhook needs the original raw request body.
+app.use(
+  "/api/payments/webhook",
+  express.raw({ type: "application/json" })
+);
+app.use("/api/reviews", reviewsRoutes);
+
+// Normal JSON requests
+app.use(express.json({ limit: "1mb" }));
+
+app.get("/", (_req, res) => {
+  res.json({
+    service: "PixelMart API",
+    docs: "See README.md",
+  });
+});
+
+// API Routes
+app.use("/api/health", healthRoutes);
+app.use("/api/products", productRoutes);
+app.use("/api/orders", orderRoutes);
+app.use("/api/cart", cartRoutes);
+app.use("/api/wishlist", wishlistRoutes);
+app.use("/api/ai", aiRoutes);
+app.use("/api/payments", paymentRoutes);
+
+// 404 Handler
+app.use((_req, res) => {
+  res.status(404).json({
+    message: "Route not found",
+  });
+});
+
+// Global Error Handler
+app.use(errorHandler);

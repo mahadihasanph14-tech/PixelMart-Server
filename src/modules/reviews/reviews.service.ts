@@ -1,0 +1,223 @@
+import { ObjectId } from "mongodb";
+import { getDb } from "../../config/db";
+import type { Review } from "./reviews.model";
+import { REVIEW_COLLECTION } from "./reviews.model";
+import type { Order } from "../orders/orders.model";
+import { ORDER_COLLECTION } from "../orders/orders.model";
+
+function getCollection() {
+  return getDb().collection<Review>(REVIEW_COLLECTION);
+}
+
+function validateId(id: string) {
+  if (!ObjectId.isValid(id)) {
+    throw Object.assign(new Error("Invalid review ID"), {
+      statusCode: 400,
+    });
+  }
+
+  return new ObjectId(id);
+}
+
+function validateComment(comment: string) {
+  if (typeof comment !== "string" || !comment.trim()) {
+    throw Object.assign(new Error("Review comment is required"), {
+      statusCode: 400,
+    });
+  }
+
+  if (comment.trim().length > 1000) {
+    throw Object.assign(new Error("Review comment cannot exceed 1000 characters"), {
+      statusCode: 400,
+    });
+  }
+
+  return comment.trim();
+}
+
+// Get Buyer's Reviews
+export async function getMyReviews(buyerId: string) {
+  return getCollection()
+    .find({ buyerId })
+    .sort({ createdAt: -1 })
+    .toArray();
+}
+
+// Create Review
+export async function createReview(
+  buyerId: string,
+  buyerName: string,
+  data: {
+    productId: string;
+    rating: number;
+    comment: string;
+  }
+) {
+  if (!ObjectId.isValid(data.productId)) {
+    throw Object.assign(new Error("Invalid product ID"), {
+      statusCode: 400,
+    });
+  }
+
+  if (
+    !Number.isInteger(data.rating) ||
+    data.rating < 1 ||
+    data.rating > 5
+  ) {
+    throw Object.assign(new Error("Rating must be between 1 and 5"), {
+      statusCode: 400,
+    });
+  }
+
+  const comment = validateComment(data.comment);
+  const productId = data.productId;
+
+  const product = await getDb()
+    .collection("products")
+    .findOne({ _id: new ObjectId(productId) });
+
+  if (!product) {
+    throw Object.assign(new Error("Product not found"), {
+      statusCode: 404,
+    });
+  }
+
+  const purchasedOrder = await getDb()
+    .collection<Order>(ORDER_COLLECTION)
+    .findOne({
+      buyerId,
+      paymentStatus: "Paid",
+      "items.productId": productId,
+    });
+
+  if (!purchasedOrder) {
+    throw Object.assign(
+      new Error("You can only review products you have purchased"),
+      { statusCode: 403 }
+    );
+  }
+
+  const existingReview = await getCollection().findOne({
+    buyerId,
+    productId,
+  });
+
+  if (existingReview) {
+    throw Object.assign(new Error("You have already reviewed this product"), {
+      statusCode: 409,
+    });
+  }
+
+  const now = new Date();
+
+  const review: Review = {
+    productId,
+    productName: String(product.name),
+    buyerId,
+    buyerName,
+    rating: data.rating,
+    comment,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    const result = await getCollection().insertOne(review);
+
+    return {
+      ...review,
+      _id: result.insertedId,
+    };
+  } catch (error) {
+    const err = error as { code?: number };
+
+    if (err.code === 11000) {
+      throw Object.assign(new Error("You have already reviewed this product"), {
+        statusCode: 409,
+      });
+    }
+
+    throw error;
+  }
+}
+
+// Update Own Review
+export async function updateReview(
+  reviewId: string,
+  buyerId: string,
+  data: {
+    rating?: number;
+    comment?: string;
+  }
+) {
+  const updateData: Record<string, unknown> = {};
+
+  if (data.rating !== undefined) {
+    if (
+      !Number.isInteger(data.rating) ||
+      data.rating < 1 ||
+      data.rating > 5
+    ) {
+      throw Object.assign(new Error("Rating must be between 1 and 5"), {
+        statusCode: 400,
+      });
+    }
+
+    updateData.rating = data.rating;
+  }
+
+  if (data.comment !== undefined) {
+    updateData.comment = validateComment(data.comment);
+  }
+
+  if (Object.keys(updateData).length === 0) {
+    throw Object.assign(new Error("No review information provided"), {
+      statusCode: 400,
+    });
+  }
+
+  const id = validateId(reviewId);
+
+  const result = await getCollection().updateOne(
+    {
+      _id: id,
+      buyerId,
+    },
+    {
+      $set: {
+        ...updateData,
+        updatedAt: new Date(),
+      },
+    }
+  );
+
+  if (result.matchedCount === 0) {
+    throw Object.assign(new Error("Review not found"), {
+      statusCode: 404,
+    });
+  }
+
+  return getCollection().findOne({
+    _id: id,
+    buyerId,
+  });
+}
+
+// Delete Own Review
+export async function deleteReview(
+  reviewId: string,
+  buyerId: string
+) {
+  const result = await getCollection().deleteOne({
+    _id: validateId(reviewId),
+    buyerId,
+  });
+
+  if (result.deletedCount === 0) {
+    throw Object.assign(new Error("Review not found"), {
+      statusCode: 404,
+    });
+  }
+
+  return true;
+}
