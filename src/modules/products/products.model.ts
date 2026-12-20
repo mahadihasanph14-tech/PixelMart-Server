@@ -10,6 +10,17 @@ export interface Product {
   price: number;
   stock: number;
   image?: string;
+
+  // Private digital file
+  fileStorageKey?: string;
+  fileName?: string;
+  fileContentType?: string;
+  hasDigitalFile?: boolean;
+
+  // Product ratings
+  averageRating?: number;
+  reviewCount?: number;
+
   sellerId: string;
   sellerName?: string;
   status: ProductStatus;

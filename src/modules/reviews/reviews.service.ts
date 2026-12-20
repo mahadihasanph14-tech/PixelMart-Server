@@ -27,12 +27,51 @@ function validateComment(comment: string) {
   }
 
   if (comment.trim().length > 1000) {
-    throw Object.assign(new Error("Review comment cannot exceed 1000 characters"), {
-      statusCode: 400,
-    });
+    throw Object.assign(
+      new Error("Review comment cannot exceed 1000 characters"),
+      { statusCode: 400 }
+    );
   }
 
   return comment.trim();
+}
+
+/**
+ * Recalculate product average rating and review count.
+ */
+async function updateProductRating(productId: string) {
+  const result = await getCollection()
+    .aggregate<{
+      _id: null;
+      averageRating: number;
+      reviewCount: number;
+    }>([
+      {
+        $match: { productId },
+      },
+      {
+        $group: {
+          _id: null,
+          averageRating: { $avg: "$rating" },
+          reviewCount: { $sum: 1 },
+        },
+      },
+    ])
+    .toArray();
+
+  const averageRating = result[0]?.averageRating || 0;
+  const reviewCount = result[0]?.reviewCount || 0;
+
+  await getDb().collection("products").updateOne(
+    { _id: new ObjectId(productId) },
+    {
+      $set: {
+        averageRating: Number(averageRating.toFixed(2)),
+        reviewCount,
+        updatedAt: new Date(),
+      },
+    }
+  );
 }
 
 // Get Buyer's Reviews
@@ -103,9 +142,10 @@ export async function createReview(
   });
 
   if (existingReview) {
-    throw Object.assign(new Error("You have already reviewed this product"), {
-      statusCode: 409,
-    });
+    throw Object.assign(
+      new Error("You have already reviewed this product"),
+      { statusCode: 409 }
+    );
   }
 
   const now = new Date();
@@ -124,6 +164,8 @@ export async function createReview(
   try {
     const result = await getCollection().insertOne(review);
 
+    await updateProductRating(productId);
+
     return {
       ...review,
       _id: result.insertedId,
@@ -132,9 +174,10 @@ export async function createReview(
     const err = error as { code?: number };
 
     if (err.code === 11000) {
-      throw Object.assign(new Error("You have already reviewed this product"), {
-        statusCode: 409,
-      });
+      throw Object.assign(
+        new Error("You have already reviewed this product"),
+        { statusCode: 409 }
+      );
     }
 
     throw error;
@@ -178,7 +221,18 @@ export async function updateReview(
 
   const id = validateId(reviewId);
 
-  const result = await getCollection().updateOne(
+  const existingReview = await getCollection().findOne({
+    _id: id,
+    buyerId,
+  });
+
+  if (!existingReview) {
+    throw Object.assign(new Error("Review not found"), {
+      statusCode: 404,
+    });
+  }
+
+  await getCollection().updateOne(
     {
       _id: id,
       buyerId,
@@ -191,11 +245,7 @@ export async function updateReview(
     }
   );
 
-  if (result.matchedCount === 0) {
-    throw Object.assign(new Error("Review not found"), {
-      statusCode: 404,
-    });
-  }
+  await updateProductRating(existingReview.productId);
 
   return getCollection().findOne({
     _id: id,
@@ -208,16 +258,25 @@ export async function deleteReview(
   reviewId: string,
   buyerId: string
 ) {
-  const result = await getCollection().deleteOne({
-    _id: validateId(reviewId),
+  const id = validateId(reviewId);
+
+  const existingReview = await getCollection().findOne({
+    _id: id,
     buyerId,
   });
 
-  if (result.deletedCount === 0) {
+  if (!existingReview) {
     throw Object.assign(new Error("Review not found"), {
       statusCode: 404,
     });
   }
+
+  await getCollection().deleteOne({
+    _id: id,
+    buyerId,
+  });
+
+  await updateProductRating(existingReview.productId);
 
   return true;
 }
