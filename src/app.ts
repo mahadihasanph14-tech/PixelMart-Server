@@ -13,6 +13,7 @@ import wishlistRoutes from "./modules/wishlist/wishlist.routes";
 import usersRoutes from "./modules/users/users.routes";
 import { errorHandler } from "./middleware/error-handler";
 import reviewsRoutes from "./modules/reviews/reviews.routes";
+import comparisonRoutes from "./modules/comparison/comparison.routes";
 
 export const app = express();
 
@@ -48,6 +49,7 @@ app.use("/api/cart", cartRoutes);
 app.use("/api/wishlist", wishlistRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/payments", paymentRoutes);
+app.use("/api/comparison", comparisonRoutes);
 
 // 404 Handler
 app.use((_req, res) => {
