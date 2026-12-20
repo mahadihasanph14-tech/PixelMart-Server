@@ -15,6 +15,8 @@ import { errorHandler } from "./middleware/error-handler";
 import reviewsRoutes from "./modules/reviews/reviews.routes";
 import comparisonRoutes from "./modules/comparison/comparison.routes";
 import downloadsRoutes from "./modules/downloads/downloads.routes";
+import adminUsersRoutes from "./modules/admin/admin-users.routes";
+import adminProductsRoutes from "./modules/admin/admin-products.routes";
 import sellerApplicationRoutes from "./modules/seller-applications/seller-applications.routes";
 import adminDashboardRoutes from "./modules/admin/admin-dashboard.routes";
 
@@ -46,6 +48,8 @@ app.get("/", (_req, res) => {
 });
 
 // API Routes
+app.use("/api/admin/products", adminProductsRoutes);
+app.use("/api/admin/users", adminUsersRoutes);
 app.use("/api/downloads", downloadsRoutes);
 app.use("/api/admin", adminDashboardRoutes);
 app.use("/api/health", healthRoutes);
