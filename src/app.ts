@@ -20,6 +20,7 @@ import adminProductsRoutes from "./modules/admin/admin-products.routes";
 import adminOrdersRoutes from "./modules/admin/admin-orders.routes";
 import sellerApplicationRoutes from "./modules/seller-applications/seller-applications.routes";
 import adminDashboardRoutes from "./modules/admin/admin-dashboard.routes";
+import adminPaymentsRoutes from "./modules/admin/admin-payments.routes";
 
 export const app = express();
 
@@ -49,6 +50,7 @@ app.get("/", (_req, res) => {
 });
 
 // API Routes
+app.use("/api/admin/payments", adminPaymentsRoutes);
 app.use("/api/admin/orders", adminOrdersRoutes);
 app.use("/api/admin/products", adminProductsRoutes);
 app.use("/api/admin/users", adminUsersRoutes);
