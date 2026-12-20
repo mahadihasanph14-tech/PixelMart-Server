@@ -15,6 +15,7 @@ import { errorHandler } from "./middleware/error-handler";
 import reviewsRoutes from "./modules/reviews/reviews.routes";
 import comparisonRoutes from "./modules/comparison/comparison.routes";
 import downloadsRoutes from "./modules/downloads/downloads.routes";
+import sellerApplicationRoutes from "./modules/seller-applications/seller-applications.routes";
 
 export const app = express();
 
@@ -25,6 +26,7 @@ app.use(
   })
 );
 app.use("/api/users", usersRoutes);
+app.use("/api/seller-applications", sellerApplicationRoutes);
 // Stripe Webhook needs the original raw request body.
 app.use(
   "/api/payments/webhook",
