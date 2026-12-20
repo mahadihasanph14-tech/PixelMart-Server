@@ -1,4 +1,4 @@
-import type { Request, Response } from "express";
+import { NextFunction, Request, Response } from "express";
 import { ObjectId } from "mongodb";
 import { getDb } from "../../config/db";
 import * as reviewsService from "./reviews.service";
@@ -105,5 +105,23 @@ export async function deleteReview(req: Request, res: Response) {
       success: false,
       message: err.message || "Failed to delete review",
     });
+  }
+}
+
+export async function getSellerReviewsController(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    const reviews = await reviewsService.getSellerReviews(req.user!.id);
+
+    return res.status(200).json({
+      success: true,
+      reviews,
+      total: reviews.length,
+    });
+  } catch (error) {
+    next(error);
   }
 }

@@ -5,27 +5,44 @@ import {
   createReview,
   updateReview,
   deleteReview,
+  getSellerReviewsController,
 } from "./reviews.controller";
 
 const router = Router();
 
 router.use(verifyToken);
 
-router.use((req, res, next) => {
+// Buyer-only middleware
+function buyerOnly(req: any, res: any, next: any) {
   if (req.user?.role !== "Buyer") {
-    res.status(403).json({
+    return res.status(403).json({
       success: false,
       message: "Only buyers can manage reviews",
     });
-    return;
   }
 
   next();
-});
+}
 
-router.get("/my", getMyReviews);
-router.post("/", createReview);
-router.patch("/:id", updateReview);
-router.delete("/:id", deleteReview);
+// Seller-only middleware
+function sellerOnly(req: any, res: any, next: any) {
+  if (req.user?.role !== "Seller") {
+    return res.status(403).json({
+      success: false,
+      message: "Only sellers can access reviews",
+    });
+  }
+
+  next();
+}
+
+// Seller Reviews
+router.get("/seller", sellerOnly, getSellerReviewsController);
+
+// Buyer Reviews
+router.get("/my", buyerOnly, getMyReviews);
+router.post("/", buyerOnly, createReview);
+router.patch("/:id", buyerOnly, updateReview);
+router.delete("/:id", buyerOnly, deleteReview);
 
 export default router;

@@ -280,3 +280,46 @@ export async function deleteReview(
 
   return true;
 }
+export async function getSellerReviews(sellerId: string) {
+  const db = getDb();
+
+  const products = await db
+    .collection("products")
+    .find(
+      { sellerId },
+      {
+        projection: {
+          _id: 1,
+          name: 1,
+        },
+      }
+    )
+    .toArray();
+
+  if (products.length === 0) {
+    return [];
+  }
+
+  const productMap = new Map(
+    products.map((product) => [
+      product._id.toString(),
+      product.name,
+    ])
+  );
+
+  const productIds = Array.from(productMap.keys());
+
+  const reviews = await db
+    .collection(REVIEW_COLLECTION)
+    .find({
+      productId: { $in: productIds },
+    })
+    .sort({ createdAt: -1 })
+    .toArray();
+
+  return reviews.map((review) => ({
+    ...review,
+    productName:
+      productMap.get(review.productId) || review.productName,
+  }));
+}
