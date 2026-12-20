@@ -16,6 +16,7 @@ import reviewsRoutes from "./modules/reviews/reviews.routes";
 import comparisonRoutes from "./modules/comparison/comparison.routes";
 import downloadsRoutes from "./modules/downloads/downloads.routes";
 import sellerApplicationRoutes from "./modules/seller-applications/seller-applications.routes";
+import adminDashboardRoutes from "./modules/admin/admin-dashboard.routes";
 
 export const app = express();
 
@@ -46,6 +47,7 @@ app.get("/", (_req, res) => {
 
 // API Routes
 app.use("/api/downloads", downloadsRoutes);
+app.use("/api/admin", adminDashboardRoutes);
 app.use("/api/health", healthRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/orders", orderRoutes);
