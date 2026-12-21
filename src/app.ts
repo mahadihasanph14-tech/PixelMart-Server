@@ -24,6 +24,7 @@ import adminPaymentsRoutes from "./modules/admin/admin-payments.routes";
 import adminCouponsRoutes from "./modules/admin/admin-coupons.routes";
 import adminReviewsRoutes from "./modules/admin/admin-reviews.routes";
 import couponsRoutes from "./modules/coupons/coupons.routes";
+import categoriesRoutes from "./modules/categories/categories.routes";
 
 export const app = express();
 
@@ -33,6 +34,7 @@ app.use(
     credentials: true,
   })
 );
+app.use("/api/categories", categoriesRoutes);
 app.use("/api/users", usersRoutes);
 app.use("/api/seller-applications", sellerApplicationRoutes);
 // Stripe Webhook needs the original raw request body.
