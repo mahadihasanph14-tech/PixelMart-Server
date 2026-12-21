@@ -23,6 +23,7 @@ import adminDashboardRoutes from "./modules/admin/admin-dashboard.routes";
 import adminPaymentsRoutes from "./modules/admin/admin-payments.routes";
 import adminCouponsRoutes from "./modules/admin/admin-coupons.routes";
 import adminReviewsRoutes from "./modules/admin/admin-reviews.routes";
+import couponsRoutes from "./modules/coupons/coupons.routes";
 
 export const app = express();
 
@@ -53,6 +54,7 @@ app.get("/", (_req, res) => {
 
 // API Routes
 app.use("/api/admin/payments", adminPaymentsRoutes);
+app.use("/api/coupons", couponsRoutes);
 app.use("/api/admin/coupons", adminCouponsRoutes);
 app.use("/api/admin/reviews", adminReviewsRoutes);
 app.use("/api/admin/orders", adminOrdersRoutes);
