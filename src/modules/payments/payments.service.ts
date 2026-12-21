@@ -8,15 +8,9 @@ import { createOrder } from "../orders/orders.service";
 import { Cart, CART_COLLECTION } from "../cart/cart.model";
 import { Product, PRODUCT_COLLECTION } from "../products/products.model";
 
-import {
-  Coupon,
-  COUPON_COLLECTION,
-} from "../admin/admin-coupons.model";
+import { Coupon, COUPON_COLLECTION } from "../admin/admin-coupons.model";
 
-import {
-  Payment,
-  PAYMENT_COLLECTION,
-} from "./payments.model";
+import { Payment, PAYMENT_COLLECTION } from "./payments.model";
 
 import type { ShippingAddress } from "../orders/orders.model";
 
@@ -44,10 +38,10 @@ function throwError(message: string, statusCode = 400): never {
   throw Object.assign(new Error(message), { statusCode });
 }
 
-// Validate Coupon and Calculate Discount
+// Coupon validation and discount calculation
 async function calculateCouponDiscount(
   code: string | undefined,
-  subtotal: number
+  subtotal: number,
 ) {
   if (!code?.trim()) {
     return {
@@ -80,39 +74,26 @@ async function calculateCouponDiscount(
     throwError("This coupon has expired");
   }
 
-  if (
-    coupon.usageLimit > 0 &&
-    coupon.usageCount >= coupon.usageLimit
-  ) {
+  if (coupon.usageLimit > 0 && coupon.usageCount >= coupon.usageLimit) {
     throwError("Coupon usage limit reached");
   }
 
   if (subtotal < coupon.minOrderAmount) {
     throwError(
-      `Minimum order amount for this coupon is $${coupon.minOrderAmount}`
+      `Minimum order amount for this coupon is $${coupon.minOrderAmount}`,
     );
   }
 
-  let discountAmount = 0;
-
-  if (coupon.discountType === "Percentage") {
-    discountAmount =
-      (subtotal * coupon.discountValue) / 100;
-  } else {
-    discountAmount = coupon.discountValue;
-  }
+  let discountAmount =
+    coupon.discountType === "Percentage"
+      ? (subtotal * coupon.discountValue) / 100
+      : coupon.discountValue;
 
   if (coupon.maxDiscount && coupon.maxDiscount > 0) {
-    discountAmount = Math.min(
-      discountAmount,
-      coupon.maxDiscount
-    );
+    discountAmount = Math.min(discountAmount, coupon.maxDiscount);
   }
 
-  discountAmount = Math.min(
-    subtotal,
-    Math.round(discountAmount * 100) / 100
-  );
+  discountAmount = Math.min(subtotal, Math.round(discountAmount * 100) / 100);
 
   return {
     couponCode,
@@ -120,20 +101,18 @@ async function calculateCouponDiscount(
   };
 }
 
-// Create Stripe Checkout Session from Cart
+// Create Stripe Checkout Session
 export async function createCheckoutSession(
   buyerId: string,
   buyerEmail: string,
   shippingAddress: ShippingAddress,
-  couponCode?: string
+  couponCode?: string,
 ) {
   if (!stripe) {
     throwError("Stripe is not configured", 503);
   }
 
-  const cart = await getCartCollection().findOne({
-    buyerId,
-  });
+  const cart = await getCartCollection().findOne({ buyerId });
 
   if (!cart || cart.items.length === 0) {
     throwError("Your cart is empty");
@@ -146,7 +125,6 @@ export async function createCheckoutSession(
 
   const products: Product[] = [];
 
-  // Verify actual products and prices from MongoDB
   for (const item of cart.items) {
     if (!ObjectId.isValid(item.productId)) {
       throwError("Invalid product in cart");
@@ -161,10 +139,7 @@ export async function createCheckoutSession(
       throwError("One or more products are unavailable");
     }
 
-    if (
-      !Number.isInteger(item.quantity) ||
-      item.quantity < 1
-    ) {
+    if (!Number.isInteger(item.quantity) || item.quantity < 1) {
       throwError(`Invalid quantity for ${product.name}`);
     }
 
@@ -180,48 +155,35 @@ export async function createCheckoutSession(
     });
   }
 
-  // One seller per order
-  const sellerIds = new Set(
-    products.map((product) => product.sellerId)
-  );
+  // Current checkout supports one seller per order
+  const sellerIds = new Set(products.map((product) => product.sellerId));
 
   if (sellerIds.size !== 1) {
-    throwError(
-      "Please checkout products from one seller at a time"
-    );
+    throwError("Please checkout products from one seller at a time");
   }
 
-  // Calculate actual subtotal from database prices
   const subtotal = products.reduce((total, product) => {
     const cartItem = cart.items.find(
-      (item) => item.productId === product._id!.toString()
+      (item) => item.productId === product._id!.toString(),
     );
 
-    return (
-      total +
-      product.price * (cartItem?.quantity || 0)
-    );
+    return total + product.price * (cartItem?.quantity || 0);
   }, 0);
 
-  const {
-    couponCode: validatedCouponCode,
-    discountAmount,
-  } = await calculateCouponDiscount(couponCode, subtotal);
+  const { couponCode: validatedCouponCode, discountAmount } =
+    await calculateCouponDiscount(couponCode, subtotal);
 
   const shippingCost = 0;
 
   const totalAmount = Math.max(
     0,
-    Math.round(
-      (subtotal + shippingCost - discountAmount) * 100
-    ) / 100
+    Math.round((subtotal + shippingCost - discountAmount) * 100) / 100,
   );
 
   if (totalAmount <= 0) {
     throwError("Checkout amount must be greater than zero");
   }
 
-  // Create Pending Order
   const order = await createOrder(
     {
       items: orderItems,
@@ -229,11 +191,12 @@ export async function createCheckoutSession(
       paymentMethod: "Stripe",
     },
     buyerId,
-    buyerEmail
+    buyerEmail,
   );
 
+  let stripeSessionId: string | undefined;
+
   try {
-    // Save coupon discount in order
     await getOrderCollection().updateOne(
       { _id: order._id },
       {
@@ -246,12 +209,12 @@ export async function createCheckoutSession(
           paymentMethod: "Stripe",
           updatedAt: new Date(),
         },
-      }
+      },
     );
 
     const lineItems = products.map((product) => {
       const cartItem = cart.items.find(
-        (item) => item.productId === product._id!.toString()
+        (item) => item.productId === product._id!.toString(),
       );
 
       return {
@@ -269,7 +232,6 @@ export async function createCheckoutSession(
       };
     });
 
-    // Create Stripe Coupon for server-calculated discount
     let stripeCouponId: string | undefined;
 
     if (discountAmount > 0) {
@@ -283,23 +245,19 @@ export async function createCheckoutSession(
       stripeCouponId = stripeCoupon.id;
     }
 
-    const baseUrl =
-      process.env.CLIENT_URL || "http://localhost:3000";
+    const baseUrl = (process.env.CLIENT_URL || "http://localhost:3000").replace(
+      /\/$/,
+      "",
+    );
 
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
-
       payment_method_types: ["card"],
-
       line_items: lineItems,
 
       ...(stripeCouponId
         ? {
-            discounts: [
-              {
-                coupon: stripeCouponId,
-              },
-            ],
+            discounts: [{ coupon: stripeCouponId }],
           }
         : {}),
 
@@ -312,12 +270,12 @@ export async function createCheckoutSession(
       },
 
       success_url:
-        `${baseUrl}/dashboard/buyer/orders` +
-        `?payment=success&session_id={CHECKOUT_SESSION_ID}`,
+        `${baseUrl}/checkout/success` + `?session_id={CHECKOUT_SESSION_ID}`,
 
-      cancel_url:
-        `${baseUrl}/dashboard/buyer/orders?payment=cancelled`,
+      cancel_url: `${baseUrl}/checkout/cancel`,
     });
+
+    stripeSessionId = session.id;
 
     if (!session.url) {
       throw new Error("Unable to create Stripe checkout URL");
@@ -335,8 +293,13 @@ export async function createCheckoutSession(
 
       amount: totalAmount,
       currency: "usd",
-
       status: "Pending",
+
+      processedWebhookEventIds: [],
+      fulfillmentStatus: "Pending",
+      fulfilledProductIds: [],
+      couponUsageApplied: false,
+      cartCleared: false,
 
       createdAt: now,
       updatedAt: now,
@@ -355,7 +318,16 @@ export async function createCheckoutSession(
       couponCode: validatedCouponCode,
     };
   } catch (error) {
-    // Remove order if Stripe session creation fails
+    // If Stripe created a session but DB saving failed,
+    // expire that session when possible.
+    if (stripeSessionId && stripe) {
+      try {
+        await stripe.checkout.sessions.expire(stripeSessionId);
+      } catch (expireError) {
+        console.error("Stripe session expiration failed:", expireError);
+      }
+    }
+
     await getOrderCollection().deleteOne({
       _id: order._id,
       paymentStatus: "Pending",
@@ -365,12 +337,15 @@ export async function createCheckoutSession(
   }
 }
 
-// Complete Payment - Stripe Webhook
+// Complete Payment - Idempotent Stripe Webhook Processing
 export async function completePayment(
   sessionId: string,
-  paymentIntentId?: string
+  paymentIntentId?: string,
+  eventId?: string,
 ) {
-  const payment = await getPaymentCollection().findOne({
+  const paymentCollection = getPaymentCollection();
+
+  let payment = await paymentCollection.findOne({
     stripeSessionId: sessionId,
   });
 
@@ -378,31 +353,55 @@ export async function completePayment(
     throw new Error("Payment record not found");
   }
 
-  if (payment.status === "Paid") {
+  // Ignore duplicate Stripe event IDs
+  if (
+    eventId &&
+    payment.processedWebhookEventIds?.includes(eventId) &&
+    payment.fulfillmentStatus === "Completed"
+  ) {
     return payment;
+  }
+
+  if (payment.status === "Failed" || payment.status === "Refunded") {
+    throw new Error(`Cannot complete a ${payment.status} payment`);
   }
 
   const now = new Date();
 
-  // Atomic update prevents duplicate webhook processing
-  const paymentResult = await getPaymentCollection().updateOne(
+  // Mark payment as paid. A retry can continue fulfillment
+  // even when the payment was already marked Paid.
+  await paymentCollection.updateOne(
     {
-      stripeSessionId: sessionId,
-      status: "Pending",
+      _id: payment._id,
+      status: { $in: ["Pending", "Paid"] },
     },
     {
       $set: {
         status: "Paid",
-        stripePaymentIntentId: paymentIntentId,
+        stripePaymentIntentId: paymentIntentId || payment.stripePaymentIntentId,
+        fulfillmentStatus: "Processing",
         updatedAt: now,
       },
-    }
+      ...(eventId
+        ? {
+            $addToSet: {
+              processedWebhookEventIds: eventId,
+            },
+          }
+        : {}),
+    },
   );
 
-  if (paymentResult.modifiedCount === 0) {
-    return getPaymentCollection().findOne({
-      stripeSessionId: sessionId,
-    });
+  payment = await paymentCollection.findOne({
+    _id: payment._id,
+  });
+
+  if (!payment) {
+    throw new Error("Payment record not found after update");
+  }
+
+  if (payment.fulfillmentStatus === "Completed") {
+    return payment;
   }
 
   const order = await getOrderCollection().findOne({
@@ -414,6 +413,7 @@ export async function completePayment(
     throw new Error("Related order not found");
   }
 
+  // Confirm order payment
   await getOrderCollection().updateOne(
     {
       _id: order._id,
@@ -423,67 +423,191 @@ export async function completePayment(
       $set: {
         paymentStatus: "Paid",
         paymentId: paymentIntentId || sessionId,
-        updatedAt: now,
+        updatedAt: new Date(),
       },
-    }
+    },
   );
 
-  // Reduce stock and update product sales
+  // Process each product exactly once.
+  // The product marker and stock update happen in one MongoDB update.
+  const fulfilledProductIds = payment.fulfilledProductIds || [];
+
   for (const item of order.items) {
-    await getProductCollection().updateOne(
+    if (fulfilledProductIds.includes(item.productId)) {
+      continue;
+    }
+
+    const productId = new ObjectId(item.productId);
+    const paymentMarker = payment._id!.toString();
+
+    const result = await getProductCollection().updateOne(
       {
-        _id: new ObjectId(item.productId),
+        _id: productId,
+        processedPaymentIds: { $ne: paymentMarker },
+        stock: { $gte: item.quantity },
       },
       {
         $inc: {
           stock: -item.quantity,
           totalSales: item.quantity,
         },
-        $set: {
-          updatedAt: now,
+        $addToSet: {
+          processedPaymentIds: paymentMarker,
         },
+        $set: {
+          updatedAt: new Date(),
+        },
+      },
+    );
+
+    if (result.modifiedCount === 0) {
+      const existingProduct = await getProductCollection().findOne({
+        _id: productId,
+      });
+
+      if (!existingProduct) {
+        throw new Error(`Product not found: ${item.productId}`);
       }
+
+      const alreadyProcessed =
+        Array.isArray(
+          (
+            existingProduct as Product & {
+              processedPaymentIds?: string[];
+            }
+          ).processedPaymentIds,
+        ) &&
+        (
+          existingProduct as Product & {
+            processedPaymentIds?: string[];
+          }
+        ).processedPaymentIds!.includes(paymentMarker);
+
+      if (!alreadyProcessed) {
+        throw new Error(
+          `Unable to fulfill product ${item.productId}: insufficient stock or update conflict`,
+        );
+      }
+    }
+
+    await paymentCollection.updateOne(
+      {
+        _id: payment._id,
+      },
+      {
+        $addToSet: {
+          fulfilledProductIds: item.productId,
+        },
+        $set: {
+          updatedAt: new Date(),
+        },
+      },
     );
   }
 
-  // Increment coupon usage after successful payment
-  if (order.couponCode) {
-    await getCouponCollection().updateOne(
+  // Increment coupon usage exactly once per payment.
+  if (order.couponCode && !payment.couponUsageApplied) {
+    const couponResult = await getCouponCollection().updateOne(
       {
         code: order.couponCode,
+        processedPaymentIds: { $ne: payment._id!.toString() },
       },
       {
         $inc: {
           usageCount: 1,
         },
-        $set: {
-          updatedAt: now,
+        $addToSet: {
+          processedPaymentIds: payment._id!.toString(),
         },
+        $set: {
+          updatedAt: new Date(),
+        },
+      },
+    );
+
+    if (couponResult.modifiedCount === 0) {
+      const coupon = await getCouponCollection().findOne({
+        code: order.couponCode,
+      });
+
+      if (!coupon) {
+        throw new Error("Coupon not found during payment fulfillment");
       }
+
+      const alreadyProcessed = (
+        coupon as Coupon & {
+          processedPaymentIds?: string[];
+        }
+      ).processedPaymentIds?.includes(payment._id!.toString());
+
+      if (!alreadyProcessed) {
+        throw new Error("Unable to update coupon usage");
+      }
+    }
+
+    await paymentCollection.updateOne(
+      { _id: payment._id },
+      {
+        $set: {
+          couponUsageApplied: true,
+          updatedAt: new Date(),
+        },
+      },
     );
   }
 
-  // Clear buyer cart after successful payment
-  await getCartCollection().updateOne(
-    {
-      buyerId: payment.buyerId,
-    },
+  // Clear the buyer cart after successful fulfillment.
+  // Only remove products included in this order.
+  if (!payment.cartCleared) {
+    await getCartCollection().updateOne(
+      { buyerId: payment.buyerId },
+      {
+        $pull: {
+          items: {
+            productId: {
+              $in: order.items.map((item) => item.productId),
+            },
+          },
+        },
+        $set: {
+          updatedAt: new Date(),
+        },
+      },
+    );
+
+    await paymentCollection.updateOne(
+      { _id: payment._id },
+      {
+        $set: {
+          cartCleared: true,
+          updatedAt: new Date(),
+        },
+      },
+    );
+  }
+
+  // Mark fulfillment complete only after all steps succeed.
+  await paymentCollection.updateOne(
+    { _id: payment._id },
     {
       $set: {
-        items: [],
-        updatedAt: now,
+        status: "Paid",
+        fulfillmentStatus: "Completed",
+        updatedAt: new Date(),
       },
-    }
+    },
   );
 
-  return getPaymentCollection().findOne({
-    stripeSessionId: sessionId,
+  return paymentCollection.findOne({
+    _id: payment._id,
   });
 }
 
 // Mark Payment Failed
 export async function failPayment(sessionId: string) {
-  const payment = await getPaymentCollection().findOne({
+  const paymentCollection = getPaymentCollection();
+
+  const payment = await paymentCollection.findOne({
     stripeSessionId: sessionId,
   });
 
@@ -491,9 +615,9 @@ export async function failPayment(sessionId: string) {
     return;
   }
 
-  await getPaymentCollection().updateOne(
+  await paymentCollection.updateOne(
     {
-      stripeSessionId: sessionId,
+      _id: payment._id,
       status: "Pending",
     },
     {
@@ -501,7 +625,7 @@ export async function failPayment(sessionId: string) {
         status: "Failed",
         updatedAt: new Date(),
       },
-    }
+    },
   );
 
   await getOrderCollection().updateOne(
@@ -515,7 +639,7 @@ export async function failPayment(sessionId: string) {
         paymentStatus: "Failed",
         updatedAt: new Date(),
       },
-    }
+    },
   );
 }
 
@@ -529,8 +653,50 @@ export async function getBuyerPayments(buyerId: string) {
 
 // Admin Payment History
 export async function getAllPayments() {
-  return getPaymentCollection()
-    .find({})
-    .sort({ createdAt: -1 })
-    .toArray();
+  return getPaymentCollection().find({}).sort({ createdAt: -1 }).toArray();
+}
+// Verify Stripe Checkout Session for the authenticated buyer
+export async function verifyCheckoutSession(
+  sessionId: string,
+  buyerId: string
+) {
+  if (!stripe) {
+    throwError("Stripe is not configured", 503);
+  }
+
+  if (!sessionId || !sessionId.startsWith("cs_")) {
+    throwError("Invalid checkout session ID");
+  }
+
+  const payment = await getPaymentCollection().findOne({
+    stripeSessionId: sessionId,
+    buyerId,
+  });
+
+  if (!payment) {
+    throwError("Payment record not found", 404);
+  }
+
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
+
+  // Verify session ownership using Stripe metadata
+  if (session.metadata?.buyerId !== buyerId) {
+    throwError("Payment session ownership verification failed", 403);
+  }
+
+  const isStripePaid = session.payment_status === "paid";
+
+  return {
+    success: true,
+    payment: {
+      orderId: payment.orderId,
+      orderNumber: payment.orderNumber,
+      amount: payment.amount,
+      currency: payment.currency,
+      status: payment.status,
+      fulfillmentStatus: payment.fulfillmentStatus || "Pending",
+      stripePaymentStatus: session.payment_status,
+      isVerified: isStripePaid && payment.status === "Paid",
+    },
+  };
 }

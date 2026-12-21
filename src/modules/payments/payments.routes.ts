@@ -5,21 +5,41 @@ import {
   createCheckoutSession,
   getBuyerPayments,
   getAllPayments,
+  verifyCheckoutSessionController,
 } from "./payments.controller";
 
 import { handleStripeWebhook } from "./payments.webhook";
 
 const router = Router();
 
-// Stripe Webhook - No user login required.
-// Stripe signature is used for verification.
+// Stripe Webhook - Stripe signature verification
 router.post("/webhook", handleStripeWebhook);
 
 // Protected Payment Routes
-router.post("/checkout-session", verifyToken, createCheckoutSession);
+router.post(
+  "/checkout-session",
+  verifyToken,
+  createCheckoutSession
+);
 
-router.get("/my", verifyToken, getBuyerPayments);
+router.get(
+  "/my",
+  verifyToken,
+  getBuyerPayments
+);
 
-router.get("/admin/all", verifyToken, getAllPayments);
+// Buyer Payment Verification
+router.get(
+  "/verify-session",
+  verifyToken,
+  verifyCheckoutSessionController
+);
+
+// Admin Payment Management
+router.get(
+  "/admin/all",
+  verifyToken,
+  getAllPayments
+);
 
 export default router;

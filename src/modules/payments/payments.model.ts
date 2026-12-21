@@ -6,8 +6,14 @@ export type PaymentStatus =
   | "Failed"
   | "Refunded";
 
+export type PaymentFulfillmentStatus =
+  | "Pending"
+  | "Processing"
+  | "Completed";
+
 export interface Payment {
   _id?: ObjectId;
+
   orderId: string;
   orderNumber: string;
   buyerId: string;
@@ -18,8 +24,14 @@ export interface Payment {
 
   amount: number;
   currency: string;
-
   status: PaymentStatus;
+
+  processedWebhookEventIds?: string[];
+
+  fulfillmentStatus?: PaymentFulfillmentStatus;
+  fulfilledProductIds?: string[];
+  couponUsageApplied?: boolean;
+  cartCleared?: boolean;
 
   createdAt: Date;
   updatedAt: Date;

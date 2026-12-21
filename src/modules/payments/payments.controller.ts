@@ -101,7 +101,7 @@ export async function getBuyerPayments(
 
     const payments = await paymentService.getBuyerPayments(user.id);
 
-    return res.json({
+    return res.status(200).json({
       success: true,
       payments,
     });
@@ -130,10 +130,41 @@ export async function getAllPayments(
 
     const payments = await paymentService.getAllPayments();
 
-    return res.json({
+    return res.status(200).json({
       success: true,
       payments,
     });
+  } catch (error) {
+    return handleError(error, res, next);
+  }
+}
+
+// Buyer Payment Verification
+export async function verifyCheckoutSessionController(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    const user = getUser(req, res);
+
+    if (!user) return;
+
+    if (user.role !== "Buyer") {
+      return res.status(403).json({
+        success: false,
+        message: "Only buyers can verify payments",
+      });
+    }
+
+    const sessionId = String(req.query.session_id || "");
+
+    const result = await paymentService.verifyCheckoutSession(
+      sessionId,
+      user.id
+    );
+
+    return res.status(200).json(result);
   } catch (error) {
     return handleError(error, res, next);
   }
