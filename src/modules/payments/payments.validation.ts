@@ -1,4 +1,9 @@
-import { ObjectId } from "mongodb";
+import type { ShippingAddress } from "../orders/orders.model";
+
+export interface CheckoutPaymentInput {
+  shippingAddress: ShippingAddress;
+  couponCode?: string;
+}
 
 export function validateCheckoutPayment(data: unknown): {
   valid: boolean;
@@ -9,17 +14,46 @@ export function validateCheckoutPayment(data: unknown): {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     return {
       valid: false,
-      errors: ["Invalid payment data"],
+      errors: ["Invalid checkout data"],
     };
   }
 
   const input = data as Record<string, unknown>;
 
   if (
-    typeof input.orderId !== "string" ||
-    !ObjectId.isValid(input.orderId)
+    !input.shippingAddress ||
+    typeof input.shippingAddress !== "object" ||
+    Array.isArray(input.shippingAddress)
   ) {
-    errors.push("Valid order ID is required");
+    errors.push("Shipping address is required");
+  } else {
+    const address = input.shippingAddress as Record<string, unknown>;
+
+    const requiredFields = [
+      "fullName",
+      "phone",
+      "address",
+      "city",
+      "postalCode",
+      "country",
+    ];
+
+    for (const field of requiredFields) {
+      if (
+        typeof address[field] !== "string" ||
+        !String(address[field]).trim()
+      ) {
+        errors.push(`${field} is required`);
+      }
+    }
+  }
+
+  if (
+    input.couponCode !== undefined &&
+    (typeof input.couponCode !== "string" ||
+      input.couponCode.length > 30)
+  ) {
+    errors.push("Invalid coupon code");
   }
 
   return {

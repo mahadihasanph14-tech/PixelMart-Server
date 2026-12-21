@@ -37,7 +37,7 @@ function handleError(
   return next(error);
 }
 
-// Create Checkout Session
+// Create Stripe Checkout Session
 export async function createCheckoutSession(
   req: Request,
   res: Response,
@@ -45,6 +45,7 @@ export async function createCheckoutSession(
 ) {
   try {
     const user = getUser(req, res);
+
     if (!user) return;
 
     if (user.role !== "Buyer") {
@@ -64,13 +65,15 @@ export async function createCheckoutSession(
     }
 
     const result = await paymentService.createCheckoutSession(
-      req.body.orderId,
-      user.id
+      user.id,
+      user.email || "",
+      req.body.shippingAddress,
+      req.body.couponCode
     );
 
     return res.status(200).json({
       success: true,
-      message: "Checkout session created",
+      message: "Stripe checkout session created successfully",
       ...result,
     });
   } catch (error) {
@@ -86,6 +89,7 @@ export async function getBuyerPayments(
 ) {
   try {
     const user = getUser(req, res);
+
     if (!user) return;
 
     if (user.role !== "Buyer") {
@@ -114,6 +118,7 @@ export async function getAllPayments(
 ) {
   try {
     const user = getUser(req, res);
+
     if (!user) return;
 
     if (user.role !== "Admin") {
