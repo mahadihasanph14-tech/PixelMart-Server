@@ -13,6 +13,18 @@ export async function getSellerAnalytics(sellerId: string) {
   const products = db.collection(PRODUCT_COLLECTION);
   const orders = db.collection("orders");
 
+  const sellerOrderFilter = {
+    $or: [
+      { sellerId },
+      { "items.sellerId": sellerId },
+    ],
+  };
+
+  const paidSellerOrderFilter = {
+    paymentStatus: "Paid",
+    ...sellerOrderFilter,
+  };
+
   const [
     totalProducts,
     approvedProducts,
@@ -36,21 +48,17 @@ export async function getSellerAnalytics(sellerId: string) {
       status: "Pending",
     }),
 
-    orders.countDocuments({ sellerId }),
+    orders.countDocuments(sellerOrderFilter),
 
-    orders.countDocuments({
-      sellerId,
-      paymentStatus: "Paid",
-    }),
+    orders.countDocuments(paidSellerOrderFilter),
 
     orders.aggregate([
       {
-        $match: {
-          sellerId,
-          paymentStatus: "Paid",
-        },
+        $match: paidSellerOrderFilter,
       },
-      { $unwind: "$items" },
+      {
+        $unwind: "$items",
+      },
       {
         $match: {
           "items.sellerId": sellerId,
@@ -59,7 +67,7 @@ export async function getSellerAnalytics(sellerId: string) {
       {
         $group: {
           _id: null,
-          revenue: {
+          grossRevenue: {
             $sum: {
               $multiply: [
                 "$items.price",
@@ -87,12 +95,22 @@ export async function getSellerAnalytics(sellerId: string) {
     ).toArray(),
   ]);
 
-  const grossRevenue = revenueResult[0]?.revenue || 0;
-  const unitsSold = revenueResult[0]?.unitsSold || 0;
+  const grossRevenue = Number(
+    revenueResult[0]?.grossRevenue || 0
+  );
+
+  const unitsSold = Number(
+    revenueResult[0]?.unitsSold || 0
+  );
 
   // PixelMart platform commission: 10%
-  const platformCommission = grossRevenue * 0.1;
-  const estimatedEarnings = grossRevenue - platformCommission;
+  const commissionRate = 10;
+
+  const commissionAmount =
+    grossRevenue * (commissionRate / 100);
+
+  const estimatedEarnings =
+    grossRevenue - commissionAmount;
 
   return {
     stats: {
@@ -103,22 +121,15 @@ export async function getSellerAnalytics(sellerId: string) {
       paidOrders,
       unitsSold,
       grossRevenue,
-      platformCommission,
+      commissionRate,
+      commissionAmount,
       estimatedEarnings,
     },
 
-    monthlySales: monthlySales.map((item) => ({
-      month: `${item._id.year}-${String(item._id.month).padStart(2, "0")}`,
-      revenue: item.revenue,
-      orders: item.orders,
-      unitsSold: item.unitsSold,
-    })),
+    monthlySales,
 
     topProducts,
 
-    orderStatuses: orderStatuses.map((item) => ({
-      status: item._id || "Unknown",
-      count: item.count,
-    })),
+    orderStatuses,
   };
 }

@@ -6,7 +6,10 @@ export const sellerMonthlySalesPipeline = (
   {
     $match: {
       paymentStatus: "Paid",
-      sellerId,
+      $or: [
+        { sellerId },
+        { "items.sellerId": sellerId },
+      ],
     },
   },
   {
@@ -25,11 +28,18 @@ export const sellerMonthlySalesPipeline = (
       },
       revenue: {
         $sum: {
-          $multiply: ["$items.price", "$items.quantity"],
+          $multiply: [
+            "$items.price",
+            "$items.quantity",
+          ],
         },
       },
-      orders: { $addToSet: "$_id" },
-      unitsSold: { $sum: "$items.quantity" },
+      orders: {
+        $addToSet: "$_id",
+      },
+      unitsSold: {
+        $sum: "$items.quantity",
+      },
     },
   },
   {
@@ -53,10 +63,15 @@ export const sellerTopProductsPipeline = (
   {
     $match: {
       paymentStatus: "Paid",
-      sellerId,
+      $or: [
+        { sellerId },
+        { "items.sellerId": sellerId },
+      ],
     },
   },
-  { $unwind: "$items" },
+  {
+    $unwind: "$items",
+  },
   {
     $match: {
       "items.sellerId": sellerId,
@@ -65,17 +80,30 @@ export const sellerTopProductsPipeline = (
   {
     $group: {
       _id: "$items.productId",
-      productName: { $first: "$items.name" },
-      totalSales: { $sum: "$items.quantity" },
+      productName: {
+        $first: "$items.name",
+      },
+      totalSales: {
+        $sum: "$items.quantity",
+      },
       revenue: {
         $sum: {
-          $multiply: ["$items.price", "$items.quantity"],
+          $multiply: [
+            "$items.price",
+            "$items.quantity",
+          ],
         },
       },
     },
   },
-  { $sort: { totalSales: -1 } },
-  { $limit: 5 },
+  {
+    $sort: {
+      totalSales: -1,
+    },
+  },
+  {
+    $limit: 5,
+  },
 ];
 
 export const sellerOrderStatusPipeline = (
@@ -83,14 +111,31 @@ export const sellerOrderStatusPipeline = (
 ): Document[] => [
   {
     $match: {
-      sellerId,
+      $or: [
+        { sellerId },
+        { "items.sellerId": sellerId },
+      ],
     },
   },
   {
     $group: {
-      _id: "$orderStatus",
-      count: { $sum: 1 },
+      _id: {
+        orderId: "$_id",
+        status: "$orderStatus",
+      },
     },
   },
-  { $sort: { count: -1 } },
+  {
+    $group: {
+      _id: "$_id.status",
+      count: {
+        $sum: 1,
+      },
+    },
+  },
+  {
+    $sort: {
+      count: -1,
+    },
+  },
 ];
