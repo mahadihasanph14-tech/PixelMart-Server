@@ -1,10 +1,17 @@
 import { ObjectId } from "mongodb";
 import { getDb } from "../../config/db";
+
 import {
   Product,
   PRODUCT_COLLECTION,
 } from "./products.model";
-import { ProductInput } from "./products.validation";
+
+import type { ProductInput } from "./products.validation";
+
+interface CategoryRecord {
+  name: string;
+  isActive: boolean;
+}
 
 function getCollection() {
   return getDb().collection<Product>(PRODUCT_COLLECTION);
@@ -20,18 +27,57 @@ function validateId(id: string) {
   return new ObjectId(id);
 }
 
+function escapeRegex(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Check whether category exists and is active.
+async function getActiveCategoryName(categoryName: string) {
+  const name = categoryName.trim();
+
+  if (!name) {
+    throw Object.assign(new Error("Product category is required"), {
+      statusCode: 400,
+    });
+  }
+
+  const category = await getDb()
+    .collection<CategoryRecord>("categories")
+    .findOne({
+      name: {
+        $regex: `^${escapeRegex(name)}$`,
+        $options: "i",
+      },
+      isActive: true,
+    });
+
+  if (!category) {
+    throw Object.assign(
+      new Error("Selected category does not exist or is inactive"),
+      { statusCode: 400 }
+    );
+  }
+
+  // Return the exact category name stored in database.
+  return category.name;
+}
+
 // Create Product
 export async function createProduct(
   data: ProductInput,
   sellerId: string,
   sellerName?: string
 ) {
+  const activeCategoryName = await getActiveCategoryName(
+    data.category
+  );
+
   const now = new Date();
 
   const product: Product = {
     name: data.name.trim(),
     description: data.description.trim(),
-    category: data.category.trim(),
+    category: activeCategoryName,
     price: Number(data.price),
     stock: Number(data.stock),
     image: data.image?.trim() || "",
@@ -96,7 +142,9 @@ export async function updateProduct(
   }
 
   if (data.category !== undefined) {
-    updateData.category = data.category.trim();
+    updateData.category = await getActiveCategoryName(
+      data.category
+    );
   }
 
   if (data.price !== undefined) {

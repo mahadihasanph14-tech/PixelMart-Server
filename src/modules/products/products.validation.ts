@@ -30,6 +30,14 @@ export function validateProductInput(data: unknown): {
 
   const input = data as Record<string, unknown>;
 
+  const invalidFields = Object.keys(input).filter(
+    (field) => !allowedFields.includes(field)
+  );
+
+  if (invalidFields.length > 0) {
+    errors.push(`Invalid fields: ${invalidFields.join(", ")}`);
+  }
+
   if (typeof input.name !== "string" || !input.name.trim()) {
     errors.push("Product name is required");
   }

@@ -25,6 +25,7 @@ import adminCouponsRoutes from "./modules/admin/admin-coupons.routes";
 import adminReviewsRoutes from "./modules/admin/admin-reviews.routes";
 import couponsRoutes from "./modules/coupons/coupons.routes";
 import categoriesRoutes from "./modules/categories/categories.routes";
+import notificationsRoutes from "./modules/notifications/notifications.routes";
 
 export const app = express();
 
@@ -55,6 +56,7 @@ app.get("/", (_req, res) => {
 });
 
 // API Routes
+app.use("/api/notifications", notificationsRoutes);
 app.use("/api/admin/payments", adminPaymentsRoutes);
 app.use("/api/coupons", couponsRoutes);
 app.use("/api/admin/coupons", adminCouponsRoutes);
