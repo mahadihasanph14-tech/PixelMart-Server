@@ -1,5 +1,12 @@
 import { getDb } from "../../config/db";
 
+import {
+  adminMonthlySalesPipeline,
+  adminOrderStatusPipeline,
+  adminTopProductsPipeline,
+  adminCategorySalesPipeline,
+} from "../analytics/pipelines/admin-dashboard.pipeline";
+
 export async function getAdminDashboardStats() {
   const db = getDb();
 
@@ -23,6 +30,8 @@ export async function getAdminDashboardStats() {
     recentOrders,
     monthlySales,
     orderStatusResult,
+    topProducts,
+    categorySales,
   ] = await Promise.all([
     users.countDocuments(),
 
@@ -43,11 +52,17 @@ export async function getAdminDashboardStats() {
     applications.countDocuments({ status: "Pending" }),
 
     orders.aggregate([
-      { $match: { paymentStatus: "Paid" } },
+      {
+        $match: {
+          paymentStatus: "Paid",
+        },
+      },
       {
         $group: {
           _id: null,
-          revenue: { $sum: "$totalAmount" },
+          revenue: {
+            $sum: "$totalAmount",
+          },
         },
       },
     ]).toArray(),
@@ -72,35 +87,19 @@ export async function getAdminDashboardStats() {
           buyerEmail: 1,
           totalAmount: 1,
           paymentStatus: 1,
-          status: 1,
+          orderStatus: 1,
           createdAt: 1,
         },
       }
     ).sort({ createdAt: -1 }).limit(7).toArray(),
 
-    orders.aggregate([
-      { $match: { paymentStatus: "Paid" } },
-      {
-        $group: {
-          _id: {
-            year: { $year: "$createdAt" },
-            month: { $month: "$createdAt" },
-          },
-          revenue: { $sum: "$totalAmount" },
-          orders: { $sum: 1 },
-        },
-      },
-      { $sort: { "_id.year": 1, "_id.month": 1 } },
-    ]).toArray(),
+    orders.aggregate(adminMonthlySalesPipeline).toArray(),
 
-    orders.aggregate([
-      {
-        $group: {
-          _id: "$paymentStatus",
-          count: { $sum: 1 },
-        },
-      },
-    ]).toArray(),
+    orders.aggregate(adminOrderStatusPipeline).toArray(),
+
+    orders.aggregate(adminTopProductsPipeline).toArray(),
+
+    orders.aggregate(adminCategorySalesPipeline).toArray(),
   ]);
 
   const revenue = revenueResult[0]?.revenue || 0;
@@ -129,9 +128,17 @@ export async function getAdminDashboardStats() {
       pendingApplications,
       totalRevenue: revenue,
     },
+
     recentUsers,
     recentOrders,
     monthlySales: monthlySalesData,
     orderStatuses,
+
+    topProducts,
+    categorySales: categorySales.map((item) => ({
+      category: item._id,
+      totalSales: item.totalSales,
+      revenue: item.revenue,
+    })),
   };
 }

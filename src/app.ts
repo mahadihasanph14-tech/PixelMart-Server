@@ -23,6 +23,8 @@ import adminDashboardRoutes from "./modules/admin/admin-dashboard.routes";
 import adminPaymentsRoutes from "./modules/admin/admin-payments.routes";
 import adminCouponsRoutes from "./modules/admin/admin-coupons.routes";
 import adminReviewsRoutes from "./modules/admin/admin-reviews.routes";
+import sellerAnalyticsRoutes from "./modules/analytics/seller-analytics.routes";
+import buyerAnalyticsRoutes from "./modules/analytics/buyer-analytics.routes";
 import couponsRoutes from "./modules/coupons/coupons.routes";
 import categoriesRoutes from "./modules/categories/categories.routes";
 import notificationsRoutes from "./modules/notifications/notifications.routes";
@@ -56,6 +58,8 @@ app.get("/", (_req, res) => {
 });
 
 // API Routes
+app.use("/api/analytics", sellerAnalyticsRoutes);
+app.use("/api/analytics", buyerAnalyticsRoutes);
 app.use("/api/notifications", notificationsRoutes);
 app.use("/api/admin/payments", adminPaymentsRoutes);
 app.use("/api/coupons", couponsRoutes);
