@@ -14,6 +14,7 @@ import { Coupon, COUPON_COLLECTION } from "../admin/admin-coupons.model";
 import { Payment, PAYMENT_COLLECTION } from "./payments.model";
 
 import type { ShippingAddress } from "../orders/orders.model";
+import { safeCreateNotificationOnce } from "../notifications/notifications.service";
 
 function getPaymentCollection() {
   return getDb().collection<Payment>(PAYMENT_COLLECTION);
@@ -436,11 +437,11 @@ export async function completePayment(
       throw new Error("Related order not found");
     }
 
-    // Confirm order payment
+    // Confirm order payment, including recovery from Failed status
     await getOrderCollection().updateOne(
       {
         _id: order._id,
-        paymentStatus: "Pending",
+        paymentStatus: { $in: ["Pending", "Failed"] },
       },
       {
         $set: {
@@ -640,6 +641,42 @@ export async function completePayment(
       throw new Error("Unable to complete payment fulfillment");
     }
 
+    // Send payment success notification to buyer
+    await safeCreateNotificationOnce(
+      {
+        userId: lockedPayment.buyerId,
+        title: "Payment successful",
+        message: `Your payment for order ${lockedPayment.orderNumber} was successful.`,
+        type: "Payment",
+        link: "/dashboard/buyer/orders",
+      },
+      `payment:paid:${paymentId!.toString()}:buyer:${lockedPayment.buyerId}`,
+    );
+
+    // Send new paid order notification to each seller
+    const sellerIds = [
+      ...new Set(
+        order.items
+          .map((item) => item.sellerId)
+          .filter((sellerId): sellerId is string => Boolean(sellerId)),
+      ),
+    ];
+
+    await Promise.all(
+      sellerIds.map((sellerId) =>
+        safeCreateNotificationOnce(
+          {
+            userId: sellerId,
+            title: "New paid order",
+            message: `A new paid order ${lockedPayment.orderNumber} includes your product(s).`,
+            type: "Order",
+            link: "/dashboard/seller/orders",
+          },
+          `payment:paid:${paymentId!.toString()}:seller:${sellerId}`,
+        ),
+      ),
+    );
+
     return paymentCollection.findOne({
       _id: paymentId,
     });
@@ -733,6 +770,18 @@ export async function failPayment(
         updatedAt: now,
       },
     },
+  );
+
+  // Notify buyer about failed payment
+  await safeCreateNotificationOnce(
+    {
+      userId: payment.buyerId,
+      title: "Payment failed",
+      message: `Payment for order ${payment.orderNumber} could not be completed. Please try again.`,
+      type: "Payment",
+      link: "/dashboard/buyer/orders",
+    },
+    `payment:failed:${payment._id!.toString()}:buyer:${payment.buyerId}`,
   );
 
   return paymentCollection.findOne({

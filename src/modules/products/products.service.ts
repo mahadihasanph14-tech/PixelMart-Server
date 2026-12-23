@@ -7,6 +7,7 @@ import {
 } from "./products.model";
 
 import type { ProductInput } from "./products.validation";
+import { safeCreateNotificationOnce } from "../notifications/notifications.service";
 
 interface CategoryRecord {
   name: string;
@@ -58,7 +59,6 @@ async function getActiveCategoryName(categoryName: string) {
     );
   }
 
-  // Return the exact category name stored in database.
   return category.name;
 }
 
@@ -211,12 +211,25 @@ export async function updateProductStatus(
   id: string,
   status: "Pending" | "Approved" | "Rejected"
 ) {
+  const productId = validateId(id);
+  const now = new Date();
+
+  const existingProduct = await getCollection().findOne({
+    _id: productId,
+  });
+
+  if (!existingProduct) {
+    throw Object.assign(new Error("Product not found"), {
+      statusCode: 404,
+    });
+  }
+
   const result = await getCollection().updateOne(
-    { _id: validateId(id) },
+    { _id: productId },
     {
       $set: {
         status,
-        updatedAt: new Date(),
+        updatedAt: now,
       },
     }
   );
@@ -225,6 +238,29 @@ export async function updateProductStatus(
     throw Object.assign(new Error("Product not found"), {
       statusCode: 404,
     });
+  }
+
+  // Notify seller only when approval status actually changes.
+  if (
+    existingProduct.status !== status &&
+    (status === "Approved" || status === "Rejected")
+  ) {
+    await safeCreateNotificationOnce(
+      {
+        userId: existingProduct.sellerId,
+        title:
+          status === "Approved"
+            ? "Product approved"
+            : "Product rejected",
+        message:
+          status === "Approved"
+            ? `Your product "${existingProduct.name}" has been approved and is now available in the marketplace.`
+            : `Your product "${existingProduct.name}" has been rejected by Admin.`,
+        type: "Product",
+        link: "/dashboard/seller/products",
+      },
+      `product:${productId.toString()}:${status}:${now.getTime()}:${existingProduct.sellerId}`
+    );
   }
 
   return getProductById(id);

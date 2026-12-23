@@ -6,9 +6,31 @@ import {
 } from "./notifications.model";
 
 function getCollection() {
-  return getDb().collection<Notification>(
-    NOTIFICATION_COLLECTION
-  );
+  return getDb().collection<Notification>(NOTIFICATION_COLLECTION);
+}
+
+let eventKeyIndexPromise: Promise<string> | null = null;
+
+async function ensureEventKeyIndex() {
+  if (!eventKeyIndexPromise) {
+    eventKeyIndexPromise = getCollection().createIndex(
+      { eventKey: 1 },
+      {
+        unique: true,
+        partialFilterExpression: {
+          eventKey: { $type: "string" },
+        },
+        name: "unique_notification_event_key",
+      },
+    );
+  }
+
+  try {
+    await eventKeyIndexPromise;
+  } catch (error) {
+    eventKeyIndexPromise = null;
+    throw error;
+  }
 }
 
 export async function getUserNotifications(userId: string) {
@@ -23,15 +45,12 @@ export async function getUserNotifications(userId: string) {
     isRead: false,
   });
 
-  return {
-    notifications,
-    unreadCount,
-  };
+  return { notifications, unreadCount };
 }
 
 export async function markNotificationAsRead(
   notificationId: string,
-  userId: string
+  userId: string,
 ) {
   if (!ObjectId.isValid(notificationId)) {
     throw new Error("Invalid notification ID");
@@ -44,7 +63,7 @@ export async function markNotificationAsRead(
     },
     {
       $set: { isRead: true },
-    }
+    },
   );
 
   if (result.matchedCount === 0) {
@@ -54,9 +73,7 @@ export async function markNotificationAsRead(
   return true;
 }
 
-export async function markAllNotificationsAsRead(
-  userId: string
-) {
+export async function markAllNotificationsAsRead(userId: string) {
   const result = await getCollection().updateMany(
     {
       userId,
@@ -64,7 +81,7 @@ export async function markAllNotificationsAsRead(
     },
     {
       $set: { isRead: true },
-    }
+    },
   );
 
   return result.modifiedCount;
@@ -72,7 +89,7 @@ export async function markAllNotificationsAsRead(
 
 export async function deleteNotification(
   notificationId: string,
-  userId: string
+  userId: string,
 ) {
   if (!ObjectId.isValid(notificationId)) {
     throw new Error("Invalid notification ID");
@@ -91,7 +108,7 @@ export async function deleteNotification(
 }
 
 export async function createNotification(
-  data: Omit<Notification, "_id" | "createdAt" | "isRead">
+  data: Omit<Notification, "_id" | "createdAt" | "isRead">,
 ) {
   const notification: Notification = {
     ...data,
@@ -105,4 +122,46 @@ export async function createNotification(
     ...notification,
     _id: result.insertedId,
   };
+}
+
+export async function createNotificationOnce(
+  data: Omit<
+    Notification,
+    "_id" | "createdAt" | "isRead" | "eventKey"
+  >,
+  eventKey: string,
+) {
+  await ensureEventKeyIndex();
+
+  const notification: Notification = {
+    ...data,
+    eventKey,
+    isRead: false,
+    createdAt: new Date(),
+  };
+
+  const result = await getCollection().updateOne(
+    { eventKey },
+    {
+      $setOnInsert: notification,
+    },
+    { upsert: true },
+  );
+
+  return result.upsertedCount === 1;
+}
+
+export async function safeCreateNotificationOnce(
+  data: Omit<
+    Notification,
+    "_id" | "createdAt" | "isRead" | "eventKey"
+  >,
+  eventKey: string,
+) {
+  try {
+    return await createNotificationOnce(data, eventKey);
+  } catch (error) {
+    console.error("Notification creation failed:", error);
+    return false;
+  }
 }

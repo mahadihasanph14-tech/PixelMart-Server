@@ -7,6 +7,7 @@ import {
   ORDER_COLLECTION,
 } from "./orders.model";
 import { CreateOrderInput } from "./orders.validation";
+import { safeCreateNotificationOnce } from "../notifications/notifications.service";
 
 function getCollection() {
   return getDb().collection<Order>(ORDER_COLLECTION);
@@ -170,9 +171,12 @@ export async function cancelBuyerOrder(
   id: string,
   buyerId: string
 ) {
+  const orderId = validateId(id);
+  const now = new Date();
+
   const result = await getCollection().updateOne(
     {
-      _id: validateId(id),
+      _id: orderId,
       buyerId,
       orderStatus: "Pending",
       paymentStatus: "Pending",
@@ -180,7 +184,7 @@ export async function cancelBuyerOrder(
     {
       $set: {
         orderStatus: "Cancelled",
-        updatedAt: new Date(),
+        updatedAt: now,
       },
     }
   );
@@ -192,7 +196,34 @@ export async function cancelBuyerOrder(
     );
   }
 
-  return getOrderById(id);
+  const order = await getOrderById(id);
+
+  if (order) {
+    const sellerIds = [
+      ...new Set(
+        order.items
+          .map((item) => item.sellerId)
+          .filter((sellerId) => Boolean(sellerId))
+      ),
+    ];
+
+    await Promise.all(
+      sellerIds.map((sellerId) =>
+        safeCreateNotificationOnce(
+          {
+            userId: sellerId,
+            title: "Order cancelled",
+            message: `Order ${order.orderNumber} has been cancelled by the buyer.`,
+            type: "Order",
+            link: "/dashboard/seller/orders",
+          },
+          `order:cancelled:${order._id!.toString()}:seller:${sellerId}`
+        )
+      )
+    );
+  }
+
+  return order;
 }
 
 export async function updateOrderStatus(
@@ -200,8 +231,11 @@ export async function updateOrderStatus(
   status: OrderStatus,
   sellerId?: string
 ) {
+  const orderId = validateId(id);
+  const now = new Date();
+
   const filter: Record<string, unknown> = {
-    _id: validateId(id),
+    _id: orderId,
   };
 
   if (sellerId) {
@@ -217,7 +251,7 @@ export async function updateOrderStatus(
     {
       $set: {
         orderStatus: status,
-        updatedAt: new Date(),
+        updatedAt: now,
       },
     }
   );
@@ -229,5 +263,20 @@ export async function updateOrderStatus(
     );
   }
 
-  return getOrderById(id);
+  const order = await getOrderById(id);
+
+  if (order) {
+    await safeCreateNotificationOnce(
+      {
+        userId: order.buyerId,
+        title: "Order status updated",
+        message: `Your order ${order.orderNumber} status has been updated to ${status}.`,
+        type: "Order",
+        link: "/dashboard/buyer/orders",
+      },
+      `order:status:${order._id!.toString()}:${status}:${now.getTime()}:${order.buyerId}`
+    );
+  }
+
+  return order;
 }

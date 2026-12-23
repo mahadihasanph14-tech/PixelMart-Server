@@ -4,6 +4,7 @@ import type { Review } from "./reviews.model";
 import { REVIEW_COLLECTION } from "./reviews.model";
 import type { Order } from "../orders/orders.model";
 import { ORDER_COLLECTION } from "../orders/orders.model";
+import { safeCreateNotificationOnce } from "../notifications/notifications.service";
 
 function getCollection() {
   return getDb().collection<Review>(REVIEW_COLLECTION);
@@ -36,9 +37,7 @@ function validateComment(comment: string) {
   return comment.trim();
 }
 
-/**
- * Recalculate product average rating and review count.
- */
+// Recalculate product average rating and review count.
 async function updateProductRating(productId: string) {
   const result = await getCollection()
     .aggregate<{
@@ -166,6 +165,22 @@ export async function createReview(
 
     await updateProductRating(productId);
 
+    // Notify seller about the new review.
+    const sellerId = String(product.sellerId || "");
+
+    if (sellerId) {
+      await safeCreateNotificationOnce(
+        {
+          userId: sellerId,
+          title: "New product review",
+          message: `Your product "${String(product.name)}" received a ${data.rating}-star review.`,
+          type: "Review",
+          link: "/dashboard/seller/reviews",
+        },
+        `review:created:${result.insertedId.toString()}:${sellerId}`
+      );
+    }
+
     return {
       ...review,
       _id: result.insertedId,
@@ -280,6 +295,8 @@ export async function deleteReview(
 
   return true;
 }
+
+// Get Seller's Reviews
 export async function getSellerReviews(sellerId: string) {
   const db = getDb();
 

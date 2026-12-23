@@ -14,6 +14,7 @@ export interface Notification {
   message: string;
   type: NotificationType;
   link?: string;
+  eventKey?: string;
   isRead: boolean;
   createdAt: Date;
 }
