@@ -1,6 +1,7 @@
 import { ObjectId } from "mongodb";
 import { getDb } from "../../config/db";
 import { stripe } from "../../config/stripe";
+import { randomUUID } from "node:crypto";
 
 import { Order } from "../orders/orders.model";
 import { createOrder } from "../orders/orders.service";
@@ -93,7 +94,10 @@ async function calculateCouponDiscount(
     discountAmount = Math.min(discountAmount, coupon.maxDiscount);
   }
 
-  discountAmount = Math.min(subtotal, Math.round(discountAmount * 100) / 100);
+  discountAmount = Math.min(
+    subtotal,
+    Math.round(discountAmount * 100) / 100,
+  );
 
   return {
     couponCode,
@@ -155,13 +159,6 @@ export async function createCheckoutSession(
     });
   }
 
-  // Current checkout supports one seller per order
-  const sellerIds = new Set(products.map((product) => product.sellerId));
-
-  if (sellerIds.size !== 1) {
-    throwError("Please checkout products from one seller at a time");
-  }
-
   const subtotal = products.reduce((total, product) => {
     const cartItem = cart.items.find(
       (item) => item.productId === product._id!.toString(),
@@ -170,8 +167,10 @@ export async function createCheckoutSession(
     return total + product.price * (cartItem?.quantity || 0);
   }, 0);
 
-  const { couponCode: validatedCouponCode, discountAmount } =
-    await calculateCouponDiscount(couponCode, subtotal);
+  const {
+    couponCode: validatedCouponCode,
+    discountAmount,
+  } = await calculateCouponDiscount(couponCode, subtotal);
 
   const shippingCost = 0;
 
@@ -245,10 +244,9 @@ export async function createCheckoutSession(
       stripeCouponId = stripeCoupon.id;
     }
 
-    const baseUrl = (process.env.CLIENT_URL || "http://localhost:3000").replace(
-      /\/$/,
-      "",
-    );
+    const baseUrl = (
+      process.env.CLIENT_URL || "http://localhost:3000"
+    ).replace(/\/$/, "");
 
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
@@ -270,7 +268,8 @@ export async function createCheckoutSession(
       },
 
       success_url:
-        `${baseUrl}/checkout/success` + `?session_id={CHECKOUT_SESSION_ID}`,
+        `${baseUrl}/checkout/success` +
+        `?session_id={CHECKOUT_SESSION_ID}`,
 
       cancel_url: `${baseUrl}/checkout/cancel`,
     });
@@ -288,19 +287,15 @@ export async function createCheckoutSession(
       orderNumber: order.orderNumber,
       buyerId,
       buyerEmail,
-
       stripeSessionId: session.id,
-
       amount: totalAmount,
       currency: "usd",
       status: "Pending",
-
       processedWebhookEventIds: [],
       fulfillmentStatus: "Pending",
       fulfilledProductIds: [],
       couponUsageApplied: false,
       cartCleared: false,
-
       createdAt: now,
       updatedAt: now,
     };
@@ -318,13 +313,14 @@ export async function createCheckoutSession(
       couponCode: validatedCouponCode,
     };
   } catch (error) {
-    // If Stripe created a session but DB saving failed,
-    // expire that session when possible.
     if (stripeSessionId && stripe) {
       try {
         await stripe.checkout.sessions.expire(stripeSessionId);
       } catch (expireError) {
-        console.error("Stripe session expiration failed:", expireError);
+        console.error(
+          "Stripe session expiration failed:",
+          expireError,
+        );
       }
     }
 
@@ -337,15 +333,18 @@ export async function createCheckoutSession(
   }
 }
 
-// Complete Payment - Idempotent Stripe Webhook Processing
+// Complete payment with atomic fulfillment lock
 export async function completePayment(
   sessionId: string,
   paymentIntentId?: string,
   eventId?: string,
 ) {
   const paymentCollection = getPaymentCollection();
+  const lockId = randomUUID();
+  const now = new Date();
+  const lockUntil = new Date(now.getTime() + 5 * 60 * 1000);
 
-  let payment = await paymentCollection.findOne({
+  const payment = await paymentCollection.findOne({
     stripeSessionId: sessionId,
   });
 
@@ -353,7 +352,12 @@ export async function completePayment(
     throw new Error("Payment record not found");
   }
 
-  // Ignore duplicate Stripe event IDs
+  const paymentId = payment._id;
+
+  if (payment.status === "Refunded") {
+    throw new Error("Cannot complete a refunded payment");
+  }
+
   if (
     eventId &&
     payment.processedWebhookEventIds?.includes(eventId) &&
@@ -362,24 +366,25 @@ export async function completePayment(
     return payment;
   }
 
-  if (payment.status === "Failed" || payment.status === "Refunded") {
-    throw new Error(`Cannot complete a ${payment.status} payment`);
-  }
-
-  const now = new Date();
-
-  // Mark payment as paid. A retry can continue fulfillment
-  // even when the payment was already marked Paid.
-  await paymentCollection.updateOne(
+  // Acquire atomic fulfillment lock
+  const lockResult = await paymentCollection.updateOne(
     {
-      _id: payment._id,
-      status: { $in: ["Pending", "Paid"] },
+      _id: paymentId,
+      status: { $in: ["Pending", "Paid", "Failed"] },
+      fulfillmentStatus: { $ne: "Completed" },
+      $or: [
+        { fulfillmentLockUntil: { $exists: false } },
+        { fulfillmentLockUntil: { $lte: now } },
+      ],
     },
     {
       $set: {
         status: "Paid",
-        stripePaymentIntentId: paymentIntentId || payment.stripePaymentIntentId,
+        stripePaymentIntentId:
+          paymentIntentId || payment.stripePaymentIntentId,
         fulfillmentStatus: "Processing",
+        fulfillmentLockId: lockId,
+        fulfillmentLockUntil: lockUntil,
         updatedAt: now,
       },
       ...(eventId
@@ -392,230 +397,299 @@ export async function completePayment(
     },
   );
 
-  payment = await paymentCollection.findOne({
-    _id: payment._id,
-  });
+  if (lockResult.modifiedCount === 0) {
+    const latestPayment = await paymentCollection.findOne({
+      _id: paymentId,
+    });
 
-  if (!payment) {
-    throw new Error("Payment record not found after update");
-  }
-
-  if (payment.fulfillmentStatus === "Completed") {
-    return payment;
-  }
-
-  const order = await getOrderCollection().findOne({
-    _id: new ObjectId(payment.orderId),
-    buyerId: payment.buyerId,
-  });
-
-  if (!order) {
-    throw new Error("Related order not found");
-  }
-
-  // Confirm order payment
-  await getOrderCollection().updateOne(
-    {
-      _id: order._id,
-      paymentStatus: "Pending",
-    },
-    {
-      $set: {
-        paymentStatus: "Paid",
-        paymentId: paymentIntentId || sessionId,
-        updatedAt: new Date(),
-      },
-    },
-  );
-
-  // Process each product exactly once.
-  // The product marker and stock update happen in one MongoDB update.
-  const fulfilledProductIds = payment.fulfilledProductIds || [];
-
-  for (const item of order.items) {
-    if (fulfilledProductIds.includes(item.productId)) {
-      continue;
+    if (!latestPayment) {
+      throw new Error("Payment record not found");
     }
 
-    const productId = new ObjectId(item.productId);
-    const paymentMarker = payment._id!.toString();
+    if (latestPayment.fulfillmentStatus === "Completed") {
+      return latestPayment;
+    }
 
-    const result = await getProductCollection().updateOne(
+    if (latestPayment.status === "Failed") {
+      throw new Error("Payment is marked as failed");
+    }
+
+    throw new Error("Payment fulfillment is already processing");
+  }
+
+  try {
+    const lockedPayment = await paymentCollection.findOne({
+      _id: paymentId,
+      fulfillmentLockId: lockId,
+    });
+
+    if (!lockedPayment) {
+      throw new Error("Unable to acquire payment fulfillment lock");
+    }
+
+    const order = await getOrderCollection().findOne({
+      _id: new ObjectId(lockedPayment.orderId),
+      buyerId: lockedPayment.buyerId,
+    });
+
+    if (!order) {
+      throw new Error("Related order not found");
+    }
+
+    // Confirm order payment
+    await getOrderCollection().updateOne(
       {
-        _id: productId,
-        processedPaymentIds: { $ne: paymentMarker },
-        stock: { $gte: item.quantity },
+        _id: order._id,
+        paymentStatus: "Pending",
       },
       {
-        $inc: {
-          stock: -item.quantity,
-          totalSales: item.quantity,
-        },
-        $addToSet: {
-          processedPaymentIds: paymentMarker,
-        },
         $set: {
+          paymentStatus: "Paid",
+          paymentId: paymentIntentId || sessionId,
           updatedAt: new Date(),
         },
       },
     );
 
-    if (result.modifiedCount === 0) {
-      const existingProduct = await getProductCollection().findOne({
-        _id: productId,
-      });
+    // Process each product exactly once
+    const fulfilledProductIds =
+      lockedPayment.fulfilledProductIds || [];
 
-      if (!existingProduct) {
-        throw new Error(`Product not found: ${item.productId}`);
+    for (const item of order.items) {
+      if (fulfilledProductIds.includes(item.productId)) {
+        continue;
       }
 
-      const alreadyProcessed =
-        Array.isArray(
+      const productId = new ObjectId(item.productId);
+      const paymentMarker = paymentId!.toString();
+
+      const result = await getProductCollection().updateOne(
+        {
+          _id: productId,
+          processedPaymentIds: { $ne: paymentMarker },
+          stock: { $gte: item.quantity },
+        },
+        {
+          $inc: {
+            stock: -item.quantity,
+            totalSales: item.quantity,
+          },
+          $addToSet: {
+            processedPaymentIds: paymentMarker,
+          },
+          $set: {
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      if (result.modifiedCount === 0) {
+        const existingProduct = await getProductCollection().findOne({
+          _id: productId,
+        });
+
+        if (!existingProduct) {
+          throw new Error(`Product not found: ${item.productId}`);
+        }
+
+        const alreadyProcessed =
+          Array.isArray(
+            (
+              existingProduct as Product & {
+                processedPaymentIds?: string[];
+              }
+            ).processedPaymentIds,
+          ) &&
           (
             existingProduct as Product & {
               processedPaymentIds?: string[];
             }
-          ).processedPaymentIds,
-        ) &&
-        (
-          existingProduct as Product & {
-            processedPaymentIds?: string[];
-          }
-        ).processedPaymentIds!.includes(paymentMarker);
+          ).processedPaymentIds!.includes(paymentMarker);
 
-      if (!alreadyProcessed) {
-        throw new Error(
-          `Unable to fulfill product ${item.productId}: insufficient stock or update conflict`,
-        );
-      }
-    }
-
-    await paymentCollection.updateOne(
-      {
-        _id: payment._id,
-      },
-      {
-        $addToSet: {
-          fulfilledProductIds: item.productId,
-        },
-        $set: {
-          updatedAt: new Date(),
-        },
-      },
-    );
-  }
-
-  // Increment coupon usage exactly once per payment.
-  if (order.couponCode && !payment.couponUsageApplied) {
-    const couponResult = await getCouponCollection().updateOne(
-      {
-        code: order.couponCode,
-        processedPaymentIds: { $ne: payment._id!.toString() },
-      },
-      {
-        $inc: {
-          usageCount: 1,
-        },
-        $addToSet: {
-          processedPaymentIds: payment._id!.toString(),
-        },
-        $set: {
-          updatedAt: new Date(),
-        },
-      },
-    );
-
-    if (couponResult.modifiedCount === 0) {
-      const coupon = await getCouponCollection().findOne({
-        code: order.couponCode,
-      });
-
-      if (!coupon) {
-        throw new Error("Coupon not found during payment fulfillment");
-      }
-
-      const alreadyProcessed = (
-        coupon as Coupon & {
-          processedPaymentIds?: string[];
+        if (!alreadyProcessed) {
+          throw new Error(
+            `Unable to fulfill product ${item.productId}: insufficient stock or update conflict`,
+          );
         }
-      ).processedPaymentIds?.includes(payment._id!.toString());
-
-      if (!alreadyProcessed) {
-        throw new Error("Unable to update coupon usage");
       }
-    }
 
-    await paymentCollection.updateOne(
-      { _id: payment._id },
-      {
-        $set: {
-          couponUsageApplied: true,
-          updatedAt: new Date(),
+      await paymentCollection.updateOne(
+        {
+          _id: paymentId,
+          fulfillmentLockId: lockId,
         },
-      },
-    );
-  }
-
-  // Clear the buyer cart after successful fulfillment.
-  // Only remove products included in this order.
-  if (!payment.cartCleared) {
-    await getCartCollection().updateOne(
-      { buyerId: payment.buyerId },
-      {
-        $pull: {
-          items: {
-            productId: {
-              $in: order.items.map((item) => item.productId),
-            },
+        {
+          $addToSet: {
+            fulfilledProductIds: item.productId,
+          },
+          $set: {
+            updatedAt: new Date(),
           },
         },
-        $set: {
-          updatedAt: new Date(),
-        },
-      },
-    );
+      );
+    }
 
-    await paymentCollection.updateOne(
-      { _id: payment._id },
+    // Increment coupon usage exactly once
+    if (order.couponCode && !lockedPayment.couponUsageApplied) {
+      const couponResult = await getCouponCollection().updateOne(
+        {
+          code: order.couponCode,
+          processedPaymentIds: { $ne: paymentId!.toString() },
+        },
+        {
+          $inc: {
+            usageCount: 1,
+          },
+          $addToSet: {
+            processedPaymentIds: paymentId!.toString(),
+          },
+          $set: {
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      if (couponResult.modifiedCount === 0) {
+        const coupon = await getCouponCollection().findOne({
+          code: order.couponCode,
+        });
+
+        if (!coupon) {
+          throw new Error(
+            "Coupon not found during payment fulfillment",
+          );
+        }
+
+        const alreadyProcessed = (
+          coupon as Coupon & {
+            processedPaymentIds?: string[];
+          }
+        ).processedPaymentIds?.includes(paymentId!.toString());
+
+        if (!alreadyProcessed) {
+          throw new Error("Unable to update coupon usage");
+        }
+      }
+
+      await paymentCollection.updateOne(
+        {
+          _id: paymentId,
+          fulfillmentLockId: lockId,
+        },
+        {
+          $set: {
+            couponUsageApplied: true,
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+
+    // Clear purchased products from buyer cart
+    if (!lockedPayment.cartCleared) {
+      await getCartCollection().updateOne(
+        { buyerId: lockedPayment.buyerId },
+        {
+          $pull: {
+            items: {
+              productId: {
+                $in: order.items.map((item) => item.productId),
+              },
+            },
+          },
+          $set: {
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      await paymentCollection.updateOne(
+        {
+          _id: paymentId,
+          fulfillmentLockId: lockId,
+        },
+        {
+          $set: {
+            cartCleared: true,
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+
+    // Complete fulfillment and release lock
+    const completed = await paymentCollection.updateOne(
+      {
+        _id: paymentId,
+        fulfillmentLockId: lockId,
+      },
       {
         $set: {
-          cartCleared: true,
+          status: "Paid",
+          fulfillmentStatus: "Completed",
+          updatedAt: new Date(),
+        },
+        $unset: {
+          fulfillmentLockId: "",
+          fulfillmentLockUntil: "",
+        },
+      },
+    );
+
+    if (completed.modifiedCount === 0) {
+      throw new Error("Unable to complete payment fulfillment");
+    }
+
+    return paymentCollection.findOne({
+      _id: paymentId,
+    });
+  } catch (error) {
+    // Release lock after an error so Stripe retry can continue
+    await paymentCollection.updateOne(
+      {
+        _id: paymentId,
+        fulfillmentLockId: lockId,
+      },
+      {
+        $unset: {
+          fulfillmentLockId: "",
+          fulfillmentLockUntil: "",
+        },
+        $set: {
           updatedAt: new Date(),
         },
       },
     );
+
+    throw error;
   }
-
-  // Mark fulfillment complete only after all steps succeed.
-  await paymentCollection.updateOne(
-    { _id: payment._id },
-    {
-      $set: {
-        status: "Paid",
-        fulfillmentStatus: "Completed",
-        updatedAt: new Date(),
-      },
-    },
-  );
-
-  return paymentCollection.findOne({
-    _id: payment._id,
-  });
 }
 
-// Mark Payment Failed
-export async function failPayment(sessionId: string) {
+// Mark payment failed
+export async function failPayment(
+  sessionId: string,
+  eventId?: string,
+) {
   const paymentCollection = getPaymentCollection();
 
   const payment = await paymentCollection.findOne({
     stripeSessionId: sessionId,
   });
 
-  if (!payment || payment.status === "Paid") {
-    return;
+  if (!payment) {
+    throw new Error("Payment record not found");
   }
 
-  await paymentCollection.updateOne(
+  if (
+    payment.status === "Paid" ||
+    payment.status === "Refunded"
+  ) {
+    return payment;
+  }
+
+  const now = new Date();
+
+  const result = await paymentCollection.updateOne(
     {
       _id: payment._id,
       status: "Pending",
@@ -623,10 +697,29 @@ export async function failPayment(sessionId: string) {
     {
       $set: {
         status: "Failed",
-        updatedAt: new Date(),
+        updatedAt: now,
       },
+      ...(eventId
+        ? {
+            $addToSet: {
+              processedWebhookEventIds: eventId,
+            },
+          }
+        : {}),
     },
   );
+
+  if (result.modifiedCount === 0) {
+    const latestPayment = await paymentCollection.findOne({
+      _id: payment._id,
+    });
+
+    if (!latestPayment) {
+      throw new Error("Payment record not found");
+    }
+
+    return latestPayment;
+  }
 
   await getOrderCollection().updateOne(
     {
@@ -637,13 +730,17 @@ export async function failPayment(sessionId: string) {
     {
       $set: {
         paymentStatus: "Failed",
-        updatedAt: new Date(),
+        updatedAt: now,
       },
     },
   );
+
+  return paymentCollection.findOne({
+    _id: payment._id,
+  });
 }
 
-// Buyer Payment History
+// Buyer payment history
 export async function getBuyerPayments(buyerId: string) {
   return getPaymentCollection()
     .find({ buyerId })
@@ -651,14 +748,18 @@ export async function getBuyerPayments(buyerId: string) {
     .toArray();
 }
 
-// Admin Payment History
+// Admin payment history
 export async function getAllPayments() {
-  return getPaymentCollection().find({}).sort({ createdAt: -1 }).toArray();
+  return getPaymentCollection()
+    .find({})
+    .sort({ createdAt: -1 })
+    .toArray();
 }
+
 // Verify Stripe Checkout Session for the authenticated buyer
 export async function verifyCheckoutSession(
   sessionId: string,
-  buyerId: string
+  buyerId: string,
 ) {
   if (!stripe) {
     throwError("Stripe is not configured", 503);

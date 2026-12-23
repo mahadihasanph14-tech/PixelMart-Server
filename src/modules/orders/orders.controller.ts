@@ -73,7 +73,6 @@ function handleError(
   return next(error);
 }
 
-// Create Order - Buyer
 export async function createOrder(
   req: Request,
   res: Response,
@@ -109,7 +108,6 @@ export async function createOrder(
   }
 }
 
-// Get Buyer's Orders
 export async function getBuyerOrders(
   req: Request,
   res: Response,
@@ -130,7 +128,6 @@ export async function getBuyerOrders(
   }
 }
 
-// Get Seller's Orders
 export async function getSellerOrders(
   req: Request,
   res: Response,
@@ -151,7 +148,6 @@ export async function getSellerOrders(
   }
 }
 
-// Get All Orders - Admin
 export async function getAllOrders(
   req: Request,
   res: Response,
@@ -172,7 +168,6 @@ export async function getAllOrders(
   }
 }
 
-// Get Single Order
 export async function getOrderById(
   req: Request,
   res: Response,
@@ -191,10 +186,30 @@ export async function getOrderById(
       });
     }
 
+    if (user.role === "Seller") {
+      const sellerItems = order.items.filter(
+        (item) => item.sellerId === user.id
+      );
+
+      if (sellerItems.length === 0) {
+        return res.status(403).json({
+          success: false,
+          message: "You cannot access this order",
+        });
+      }
+
+      return res.json({
+        success: true,
+        order: {
+          ...order,
+          items: sellerItems,
+        },
+      });
+    }
+
     const isAllowed =
       user.role === "Admin" ||
-      (user.role === "Buyer" && order.buyerId === user.id) ||
-      (user.role === "Seller" && order.sellerId === user.id);
+      (user.role === "Buyer" && order.buyerId === user.id);
 
     if (!isAllowed) {
       return res.status(403).json({
@@ -212,7 +227,6 @@ export async function getOrderById(
   }
 }
 
-// Cancel Order - Buyer
 export async function cancelBuyerOrder(
   req: Request,
   res: Response,
@@ -237,7 +251,6 @@ export async function cancelBuyerOrder(
   }
 }
 
-// Update Order Status - Seller/Admin
 export async function updateOrderStatus(
   req: Request,
   res: Response,
@@ -268,6 +281,19 @@ export async function updateOrderStatus(
       status,
       user.role === "Seller" ? user.id : undefined
     );
+
+    if (user.role === "Seller" && order) {
+      return res.json({
+        success: true,
+        message: `Order status updated to ${status}`,
+        order: {
+          ...order,
+          items: order.items.filter(
+            (item) => item.sellerId === user.id
+          ),
+        },
+      });
+    }
 
     return res.json({
       success: true,

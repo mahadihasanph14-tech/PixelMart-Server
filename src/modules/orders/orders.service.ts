@@ -22,12 +22,10 @@ function validateId(id: string) {
   return new ObjectId(id);
 }
 
-// Generate unique order number
 function generateOrderNumber() {
   return `PM-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 }
 
-// Create Order - Buyer
 export async function createOrder(
   data: CreateOrderInput,
   buyerId: string,
@@ -89,15 +87,9 @@ export async function createOrder(
     };
   });
 
-  // One seller per order for simpler fulfillment management.
-  const sellerIds = new Set(orderItems.map((item) => item.sellerId));
-
-  if (sellerIds.size !== 1) {
-    throw Object.assign(
-      new Error("Please checkout products from one seller at a time"),
-      { statusCode: 400 }
-    );
-  }
+  const sellerIds = [
+    ...new Set(orderItems.map((item) => item.sellerId)),
+  ];
 
   const subtotal = orderItems.reduce(
     (total, item) => total + item.price * item.quantity,
@@ -105,7 +97,6 @@ export async function createOrder(
   );
 
   const shippingCost = 0;
-
   const now = new Date();
 
   const order: Order = {
@@ -114,7 +105,7 @@ export async function createOrder(
     buyerId,
     buyerEmail,
 
-    sellerId: orderItems[0].sellerId,
+    sellerId: sellerIds.length === 1 ? sellerIds[0] : "MULTI",
 
     items: orderItems,
 
@@ -141,7 +132,6 @@ export async function createOrder(
   };
 }
 
-// Get Buyer's Orders
 export async function getBuyerOrders(buyerId: string) {
   return getCollection()
     .find({ buyerId })
@@ -149,15 +139,20 @@ export async function getBuyerOrders(buyerId: string) {
     .toArray();
 }
 
-// Get Seller's Orders
 export async function getSellerOrders(sellerId: string) {
-  return getCollection()
-    .find({ sellerId })
+  const orders = await getCollection()
+    .find({ "items.sellerId": sellerId })
     .sort({ createdAt: -1 })
     .toArray();
+
+  return orders.map((order) => ({
+    ...order,
+    items: order.items.filter(
+      (item) => item.sellerId === sellerId
+    ),
+  }));
 }
 
-// Get All Orders - Admin
 export async function getAllOrders() {
   return getCollection()
     .find({})
@@ -165,14 +160,12 @@ export async function getAllOrders() {
     .toArray();
 }
 
-// Get Single Order
 export async function getOrderById(id: string) {
   return getCollection().findOne({
     _id: validateId(id),
   });
 }
 
-// Cancel Order - Buyer
 export async function cancelBuyerOrder(
   id: string,
   buyerId: string
@@ -202,7 +195,6 @@ export async function cancelBuyerOrder(
   return getOrderById(id);
 }
 
-// Update Order Status - Seller/Admin
 export async function updateOrderStatus(
   id: string,
   status: OrderStatus,
@@ -213,7 +205,7 @@ export async function updateOrderStatus(
   };
 
   if (sellerId) {
-    filter.sellerId = sellerId;
+    filter["items.sellerId"] = sellerId;
   }
 
   if (status !== "Cancelled") {

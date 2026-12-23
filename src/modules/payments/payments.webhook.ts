@@ -21,7 +21,6 @@ export async function handleStripeWebhook(
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
   if (
-    !signature ||
     typeof signature !== "string" ||
     !webhookSecret
   ) {
@@ -30,7 +29,6 @@ export async function handleStripeWebhook(
     });
   }
 
-  // Stripe requires the original raw request body.
   if (!Buffer.isBuffer(req.body)) {
     return res.status(400).json({
       message: "Invalid Stripe webhook request body",
@@ -39,7 +37,6 @@ export async function handleStripeWebhook(
 
   let event: Stripe.Event;
 
-  // Verify Stripe webhook signature.
   try {
     event = stripe.webhooks.constructEvent(
       req.body,
@@ -49,7 +46,7 @@ export async function handleStripeWebhook(
   } catch (error) {
     console.error(
       "Stripe signature verification failed:",
-      error instanceof Error ? error.message : "Unknown error"
+      error instanceof Error ? error.message : error
     );
 
     return res.status(400).json({
@@ -59,7 +56,6 @@ export async function handleStripeWebhook(
 
   try {
     switch (event.type) {
-      // Successful checkout payment
       case "checkout.session.completed": {
         const session = event.data.object as Stripe.Checkout.Session;
 
@@ -76,9 +72,14 @@ export async function handleStripeWebhook(
         break;
       }
 
-      // Successful delayed payment
       case "checkout.session.async_payment_succeeded": {
         const session = event.data.object as Stripe.Checkout.Session;
+
+        if (session.payment_status !== "paid") {
+          throw new Error(
+            "Stripe reported success but payment is not marked paid"
+          );
+        }
 
         await completePayment(
           session.id,
@@ -91,20 +92,17 @@ export async function handleStripeWebhook(
         break;
       }
 
-      // Failed or expired checkout
       case "checkout.session.async_payment_failed":
       case "checkout.session.expired": {
         const session = event.data.object as Stripe.Checkout.Session;
 
-        await failPayment(session.id);
+        await failPayment(session.id, event.id);
 
         break;
       }
 
       default: {
-        console.log(
-          `Unhandled Stripe event: ${event.type}`
-        );
+        console.log(`Unhandled Stripe event: ${event.type}`);
       }
     }
 
