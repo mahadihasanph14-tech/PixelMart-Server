@@ -1,7 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { getDb } from "../../config/db";
-import { gemini, geminiModel } from "../../config/gemini";
-import { PRODUCT_COLLECTION, type Product } from "../products/products.model";
+import { getGemini, geminiModel } from "../../config/gemini";
+import {
+  PRODUCT_COLLECTION,
+  type Product,
+} from "../products/products.model";
 import { aiRateLimit } from "../../middleware/ai-rate-limit";
 
 const router = Router();
@@ -46,11 +49,7 @@ function validateInput(
   if (body.budget !== undefined && body.budget !== "") {
     budget = Number(body.budget);
 
-    if (
-      !Number.isFinite(budget) ||
-      budget < 0 ||
-      budget > 1000000
-    ) {
+    if (!Number.isFinite(budget) || budget < 0 || budget > 1000000) {
       return {
         valid: false,
         message: "Please provide a valid budget between 0 and 1000000.",
@@ -77,6 +76,8 @@ async function generateRecommendations(
         message: validation.message,
       });
     }
+
+    const gemini = await getGemini();
 
     if (!gemini) {
       return res.status(503).json({
@@ -272,16 +273,8 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-router.post(
-  "/recommendations",
-  aiRateLimit,
-  generateRecommendations
-);
+router.post("/recommendations", aiRateLimit, generateRecommendations);
 
-router.post(
-  "/generate",
-  aiRateLimit,
-  generateRecommendations
-);
+router.post("/generate", aiRateLimit, generateRecommendations);
 
 export default router;
