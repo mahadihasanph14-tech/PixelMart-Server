@@ -40,3 +40,26 @@ export async function updateMyProfile(req: Request, res: Response) {
     });
   }
 }
+
+export async function getPublicSellerProfile(
+  req: Request,
+  res: Response
+) {
+  try {
+    const sellerId = String(req.params.id);
+
+    const result = await usersService.getPublicSellerProfile(sellerId);
+
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    const err = error as Error & { statusCode?: number };
+
+    return res.status(err.statusCode || 500).json({
+      success: false,
+      message: err.message || "Failed to get seller profile",
+    });
+  }
+}

@@ -1,9 +1,10 @@
-import { ObjectId } from "mongodb";
+import { ObjectId, type WithId, type Document } from "mongodb";
 import { getDb } from "../../config/db";
 
-const COLLECTION = "user";
+const USER_COLLECTION = "user";
+const PRODUCT_COLLECTION = "products";
 
-function getUserId(id: string) {
+function getUserId(id: string): ObjectId {
   if (!ObjectId.isValid(id)) {
     throw Object.assign(new Error("Invalid user ID"), {
       statusCode: 400,
@@ -13,9 +14,11 @@ function getUserId(id: string) {
   return new ObjectId(id);
 }
 
-export async function getMyProfile(userId: string) {
+export async function getMyProfile(
+  userId: string
+): Promise<WithId<Document>> {
   const user = await getDb()
-    .collection(COLLECTION)
+    .collection(USER_COLLECTION)
     .findOne(
       { _id: getUserId(userId) },
       {
@@ -49,7 +52,7 @@ export async function updateMyProfile(
     phone?: string;
     bio?: string;
   }
-) {
+): Promise<WithId<Document>> {
   const updateData: Record<string, string> = {};
 
   if (data.name !== undefined) {
@@ -58,6 +61,7 @@ export async function updateMyProfile(
         statusCode: 400,
       });
     }
+
     updateData.name = data.name.trim();
   }
 
@@ -80,7 +84,7 @@ export async function updateMyProfile(
   }
 
   const result = await getDb()
-    .collection(COLLECTION)
+    .collection(USER_COLLECTION)
     .updateOne(
       { _id: getUserId(userId) },
       {
@@ -98,4 +102,95 @@ export async function updateMyProfile(
   }
 
   return getMyProfile(userId);
+}
+
+export async function getPublicSellerProfile(
+  sellerId: string
+): Promise<{
+  seller: WithId<Document>;
+  products: Document[];
+  stats: {
+    totalProducts: number;
+    totalSales: number;
+    totalReviews: number;
+    averageRating: number;
+  };
+}> {
+  const sellerObjectId = getUserId(sellerId);
+  const db = getDb();
+
+  const seller = await db.collection(USER_COLLECTION).findOne(
+    {
+      _id: sellerObjectId,
+      role: "Seller",
+    },
+    {
+      projection: {
+        name: 1,
+        image: 1,
+        bio: 1,
+        createdAt: 1,
+      },
+    }
+  );
+
+  if (!seller) {
+    throw Object.assign(new Error("Seller not found"), {
+      statusCode: 404,
+    });
+  }
+
+  const products = await db
+    .collection(PRODUCT_COLLECTION)
+    .find(
+      {
+        sellerId,
+        status: "Approved",
+      },
+      {
+        projection: {
+          fileStorageKey: 0,
+          fileName: 0,
+          fileContentType: 0,
+        },
+      }
+    )
+    .sort({ totalSales: -1, createdAt: -1 })
+    .toArray();
+
+  const totalProducts = products.length;
+
+  const totalSales = products.reduce(
+    (sum, product) => sum + (Number(product.totalSales) || 0),
+    0
+  );
+
+  const totalReviews = products.reduce(
+    (sum, product) => sum + (Number(product.reviewCount) || 0),
+    0
+  );
+
+  const weightedRating = products.reduce(
+    (sum, product) =>
+      sum +
+      (Number(product.averageRating) || 0) *
+        (Number(product.reviewCount) || 0),
+    0
+  );
+
+  const averageRating =
+    totalReviews > 0
+      ? Number((weightedRating / totalReviews).toFixed(1))
+      : 0;
+
+  return {
+    seller,
+    products,
+    stats: {
+      totalProducts,
+      totalSales,
+      totalReviews,
+      averageRating,
+    },
+  };
 }
