@@ -12,34 +12,31 @@ import { handleStripeWebhook } from "./payments.webhook";
 
 const router = Router();
 
-// Stripe Webhook - Stripe signature verification
+// Stripe webhook
 router.post("/webhook", handleStripeWebhook);
 
-// Protected Payment Routes
+// Checkout
 router.post(
   "/checkout-session",
   verifyToken,
-  createCheckoutSession
+  createCheckoutSession,
 );
 
-router.get(
-  "/my",
-  verifyToken,
-  getBuyerPayments
-);
+// Buyer payment history
+router.get("/my", verifyToken, getBuyerPayments);
 
-// Buyer Payment Verification
+// Verify checkout session
 router.get(
   "/verify-session",
   verifyToken,
-  verifyCheckoutSessionController
+  verifyCheckoutSessionController,
 );
 
-// Admin Payment Management
+// Admin payment history
 router.get(
   "/admin/all",
   verifyToken,
-  getAllPayments
+  getAllPayments,
 );
 
 export default router;

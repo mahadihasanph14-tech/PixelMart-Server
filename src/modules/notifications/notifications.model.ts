@@ -9,7 +9,6 @@ export type NotificationType =
 
 export interface Notification {
   _id?: ObjectId;
-  userId: string;
   title: string;
   message: string;
   type: NotificationType;
@@ -18,5 +17,3 @@ export interface Notification {
   isRead: boolean;
   createdAt: Date;
 }
-
-export const NOTIFICATION_COLLECTION = "notifications";

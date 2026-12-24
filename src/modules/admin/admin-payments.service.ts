@@ -1,7 +1,12 @@
 import { ObjectId } from "mongodb";
 import { getDb } from "../../config/db";
+import type { Order } from "../orders/orders.model";
 
 const ORDER_COLLECTION = "orders";
+
+function getCollection() {
+  return getDb().collection<Order>(ORDER_COLLECTION);
+}
 
 export async function getAllPayments(filters: {
   search?: string;
@@ -10,14 +15,20 @@ export async function getAllPayments(filters: {
   limit?: number;
 }) {
   const page = Math.max(1, Number(filters.page) || 1);
-  const limit = Math.min(100, Math.max(1, Number(filters.limit) || 10));
+  const limit = Math.min(
+    100,
+    Math.max(1, Number(filters.limit) || 10),
+  );
 
-  const query: any = {
-    paymentStatus: { $exists: true },
+  const query: Record<string, any> = {
+    payment: { $exists: true },
   };
 
-  if (filters.paymentStatus && filters.paymentStatus !== "All") {
-    query.paymentStatus = filters.paymentStatus;
+  if (
+    filters.paymentStatus &&
+    filters.paymentStatus !== "All"
+  ) {
+    query["payment.status"] = filters.paymentStatus;
   }
 
   if (filters.search?.trim()) {
@@ -26,34 +37,45 @@ export async function getAllPayments(filters: {
     query.$or = [
       { orderNumber: { $regex: search, $options: "i" } },
       { buyerEmail: { $regex: search, $options: "i" } },
-      { paymentIntentId: { $regex: search, $options: "i" } },
-      { stripePaymentIntentId: { $regex: search, $options: "i" } },
-      { stripeSessionId: { $regex: search, $options: "i" } },
+      {
+        "payment.stripePaymentIntentId": {
+          $regex: search,
+          $options: "i",
+        },
+      },
+      {
+        "payment.stripeSessionId": {
+          $regex: search,
+          $options: "i",
+        },
+      },
     ];
 
     if (ObjectId.isValid(search)) {
-      query.$or.push({ _id: new ObjectId(search) });
+      query.$or.push({
+        _id: new ObjectId(search),
+      });
     }
   }
 
-  const collection = getDb().collection(ORDER_COLLECTION);
+  const collection = getCollection();
 
-  const [payments, total, summary] = await Promise.all([
+  const [orders, total, summary] = await Promise.all([
     collection
       .find(query)
       .project({
         orderNumber: 1,
         buyerId: 1,
         buyerEmail: 1,
-        buyerName: 1,
+        sellerId: 1,
+        items: 1,
+        subtotal: 1,
+        discountAmount: 1,
         totalAmount: 1,
-        currency: 1,
         paymentStatus: 1,
-        paymentIntentId: 1,
-        stripePaymentIntentId: 1,
-        stripeSessionId: 1,
         paymentMethod: 1,
-        status: 1,
+        payment: 1,
+        orderStatus: 1,
         createdAt: 1,
         updatedAt: 1,
       })
@@ -67,10 +89,15 @@ export async function getAllPayments(filters: {
     collection
       .aggregate([
         {
+          $match: {
+            payment: { $exists: true },
+          },
+        },
+        {
           $group: {
-            _id: "$paymentStatus",
+            _id: "$payment.status",
             count: { $sum: 1 },
-            amount: { $sum: "$totalAmount" },
+            amount: { $sum: "$payment.amount" },
           },
         },
       ])
@@ -112,6 +139,23 @@ export async function getAllPayments(filters: {
     }
   }
 
+  const payments = orders.map((order) => ({
+    _id: order._id,
+    orderId: order._id?.toString(),
+    orderNumber: order.orderNumber,
+    buyerId: order.buyerId,
+    buyerEmail: order.buyerEmail,
+    sellerId: order.sellerId,
+    items: order.items,
+    totalAmount: order.totalAmount,
+    paymentStatus: order.payment?.status,
+    paymentMethod: order.paymentMethod,
+    payment: order.payment,
+    orderStatus: order.orderStatus,
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+  }));
+
   return {
     payments,
     stats,
@@ -129,16 +173,17 @@ export async function getPaymentById(paymentId: string) {
     throw new Error("Invalid payment ID");
   }
 
-  const payment = await getDb()
-    .collection(ORDER_COLLECTION)
-    .findOne({
-      _id: new ObjectId(paymentId),
-      paymentStatus: { $exists: true },
-    });
+  const order = await getCollection().findOne({
+    _id: new ObjectId(paymentId),
+    payment: { $exists: true },
+  });
 
-  if (!payment) {
+  if (!order) {
     throw new Error("Payment record not found");
   }
 
-  return payment;
+  return {
+    ...order,
+    paymentStatus: order.payment?.status,
+  };
 }

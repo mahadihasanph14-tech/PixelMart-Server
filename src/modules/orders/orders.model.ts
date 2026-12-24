@@ -13,6 +13,34 @@ export type PaymentStatus =
   | "Failed"
   | "Refunded";
 
+export type PaymentFulfillmentStatus =
+  | "Pending"
+  | "Processing"
+  | "Completed";
+
+export interface OrderPayment {
+  stripeSessionId: string;
+  stripePaymentIntentId?: string;
+
+  amount: number;
+  currency: string;
+
+  status: PaymentStatus;
+
+  processedWebhookEventIds?: string[];
+  fulfillmentStatus?: PaymentFulfillmentStatus;
+  fulfilledProductIds?: string[];
+
+  couponUsageApplied?: boolean;
+  cartCleared?: boolean;
+
+  fulfillmentLockId?: string;
+  fulfillmentLockUntil?: Date;
+
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface OrderItem {
   productId: string;
   name: string;
@@ -56,6 +84,8 @@ export interface Order {
 
   paymentMethod: string;
   paymentId?: string;
+
+  payment?: OrderPayment;
 
   createdAt: Date;
   updatedAt: Date;

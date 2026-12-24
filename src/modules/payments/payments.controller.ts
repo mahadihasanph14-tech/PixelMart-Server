@@ -20,7 +20,7 @@ function getUser(req: Request, res: Response) {
 function handleError(
   error: unknown,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) {
   const err = error as {
     message?: string;
@@ -37,15 +37,13 @@ function handleError(
   return next(error);
 }
 
-// Create Stripe Checkout Session
 export async function createCheckoutSession(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) {
   try {
     const user = getUser(req, res);
-
     if (!user) return;
 
     if (user.role !== "Buyer") {
@@ -68,7 +66,7 @@ export async function createCheckoutSession(
       user.id,
       user.email || "",
       req.body.shippingAddress,
-      req.body.couponCode
+      req.body.couponCode,
     );
 
     return res.status(200).json({
@@ -81,15 +79,13 @@ export async function createCheckoutSession(
   }
 }
 
-// Buyer Payment History
 export async function getBuyerPayments(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) {
   try {
     const user = getUser(req, res);
-
     if (!user) return;
 
     if (user.role !== "Buyer") {
@@ -110,15 +106,13 @@ export async function getBuyerPayments(
   }
 }
 
-// Admin Payment History
 export async function getAllPayments(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) {
   try {
     const user = getUser(req, res);
-
     if (!user) return;
 
     if (user.role !== "Admin") {
@@ -139,15 +133,13 @@ export async function getAllPayments(
   }
 }
 
-// Buyer Payment Verification
 export async function verifyCheckoutSessionController(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) {
   try {
     const user = getUser(req, res);
-
     if (!user) return;
 
     if (user.role !== "Buyer") {
@@ -161,7 +153,7 @@ export async function verifyCheckoutSessionController(
 
     const result = await paymentService.verifyCheckoutSession(
       sessionId,
-      user.id
+      user.id,
     );
 
     return res.status(200).json(result);
