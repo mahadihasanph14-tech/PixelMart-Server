@@ -1,21 +1,23 @@
-import { ObjectId } from "mongodb";
+import { ObjectId, type Document } from "mongodb";
 import { getDb } from "../../config/db";
 
-type WishlistDocument = {
-  _id?: ObjectId;
-  userId: string;
-  productIds: ObjectId[];
-  createdAt: Date;
-  updatedAt: Date;
-};
+const USER_COLLECTION = "user";
+const PRODUCT_COLLECTION = "products";
+const WISHLIST_FIELD = "wishlistProductIds";
 
-const COLLECTION = "wishlists";
-
-function getCollection() {
-  return getDb().collection<WishlistDocument>(COLLECTION);
+function getUserCollection() {
+  return getDb().collection<
+    Document & {
+      wishlistProductIds?: ObjectId[];
+    }
+  >(USER_COLLECTION);
 }
 
-function validateProductId(id: string) {
+function getProductCollection() {
+  return getDb().collection(PRODUCT_COLLECTION);
+}
+
+function validateProductId(id: string): ObjectId {
   if (!ObjectId.isValid(id)) {
     throw Object.assign(new Error("Invalid product ID"), {
       statusCode: 400,
@@ -25,18 +27,44 @@ function validateProductId(id: string) {
   return new ObjectId(id);
 }
 
+function validateUserId(id: string): ObjectId {
+  if (!ObjectId.isValid(id)) {
+    throw Object.assign(new Error("Invalid user ID"), {
+      statusCode: 400,
+    });
+  }
+
+  return new ObjectId(id);
+}
+
 // Get Buyer's Wishlist
 export async function getWishlist(userId: string) {
-  const wishlist = await getCollection().findOne({ userId });
+  const user = await getUserCollection().findOne(
+    {
+      _id: validateUserId(userId),
+    },
+    {
+      projection: {
+        wishlistProductIds: 1,
+      },
+    },
+  );
 
-  if (!wishlist || wishlist.productIds.length === 0) {
+  if (!user) {
+    throw Object.assign(new Error("User not found"), {
+      statusCode: 404,
+    });
+  }
+
+  const productIds = user.wishlistProductIds || [];
+
+  if (productIds.length === 0) {
     return [];
   }
 
-  const products = await getDb()
-    .collection("products")
+  const products = await getProductCollection()
     .find({
-      _id: { $in: wishlist.productIds },
+      _id: { $in: productIds },
       status: "Approved",
     })
     .toArray();
@@ -47,41 +75,42 @@ export async function getWishlist(userId: string) {
 // Add Product to Wishlist
 export async function addToWishlist(
   userId: string,
-  productId: string
+  productId: string,
 ) {
-  const id = validateProductId(productId);
+  const userObjectId = validateUserId(userId);
+  const productObjectId = validateProductId(productId);
 
-  const product = await getDb()
-    .collection("products")
-    .findOne({
-      _id: id,
-      status: "Approved",
-    });
+  const product = await getProductCollection().findOne({
+    _id: productObjectId,
+    status: "Approved",
+  });
 
   if (!product) {
     throw Object.assign(
       new Error("Product not found or not available"),
-      { statusCode: 404 }
+      { statusCode: 404 },
     );
   }
 
-  const now = new Date();
-
-  await getCollection().updateOne(
-    { userId },
+  const result = await getUserCollection().updateOne(
+    {
+      _id: userObjectId,
+    },
     {
       $addToSet: {
-        productIds: id,
+        [WISHLIST_FIELD]: productObjectId,
       },
       $set: {
-        updatedAt: now,
+        updatedAt: new Date(),
       },
-      $setOnInsert: {
-        createdAt: now,
-      },
-    },
-    { upsert: true }
+    } as any,
   );
+
+  if (result.matchedCount === 0) {
+    throw Object.assign(new Error("User not found"), {
+      statusCode: 404,
+    });
+  }
 
   return getWishlist(userId);
 }
@@ -89,36 +118,53 @@ export async function addToWishlist(
 // Remove Product from Wishlist
 export async function removeFromWishlist(
   userId: string,
-  productId: string
+  productId: string,
 ) {
-  const id = validateProductId(productId);
+  const userObjectId = validateUserId(userId);
+  const productObjectId = validateProductId(productId);
 
-  await getCollection().updateOne(
-    { userId },
+  const result = await getUserCollection().updateOne(
+    {
+      _id: userObjectId,
+    },
     {
       $pull: {
-        productIds: id,
+        [WISHLIST_FIELD]: productObjectId,
       },
       $set: {
         updatedAt: new Date(),
       },
-    }
+    } as any,
   );
+
+  if (result.matchedCount === 0) {
+    throw Object.assign(new Error("User not found"), {
+      statusCode: 404,
+    });
+  }
 
   return getWishlist(userId);
 }
 
 // Clear Wishlist
 export async function clearWishlist(userId: string) {
-  await getCollection().updateOne(
-    { userId },
+  const result = await getUserCollection().updateOne(
+    {
+      _id: validateUserId(userId),
+    },
     {
       $set: {
-        productIds: [],
+        [WISHLIST_FIELD]: [],
         updatedAt: new Date(),
       },
-    }
+    } as any,
   );
+
+  if (result.matchedCount === 0) {
+    throw Object.assign(new Error("User not found"), {
+      statusCode: 404,
+    });
+  }
 
   return true;
 }
