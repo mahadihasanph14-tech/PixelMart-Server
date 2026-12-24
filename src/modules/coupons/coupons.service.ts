@@ -1,11 +1,15 @@
 import { getDb } from "../../config/db";
+import { CATEGORY_COLLECTION } from "../categories/categories.model";
 
-const COUPON_COLLECTION = "coupons";
-
-export async function validateCoupon(code: string, subtotal: number) {
+export async function validateCoupon(
+  code: string,
+  subtotal: number,
+) {
   const db = getDb();
 
-  const normalizedCode = String(code || "").trim().toUpperCase();
+  const normalizedCode = String(code || "")
+    .trim()
+    .toUpperCase();
 
   if (!normalizedCode) {
     throw new Error("Please enter a coupon code");
@@ -15,9 +19,15 @@ export async function validateCoupon(code: string, subtotal: number) {
     throw new Error("Invalid order amount");
   }
 
-  const coupon = await db.collection(COUPON_COLLECTION).findOne({
-    code: normalizedCode,
-  });
+  const category = await db
+    .collection(CATEGORY_COLLECTION)
+    .findOne({
+      "coupons.code": normalizedCode,
+    });
+
+  const coupon = category?.coupons?.find(
+    (item: any) => item.code === normalizedCode,
+  );
 
   if (!coupon) {
     throw new Error("Invalid coupon code");

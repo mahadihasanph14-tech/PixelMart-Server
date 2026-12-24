@@ -1,18 +1,21 @@
-import { ObjectId } from "mongodb";
+import { ObjectId, type Document } from "mongodb";
 import { getDb } from "../../config/db";
-import {
-  Cart,
-  CART_COLLECTION,
-} from "./cart.model";
-import {
-  Product,
-  PRODUCT_COLLECTION,
-} from "../products/products.model";
+import type { Cart, CartItem } from "./cart.model";
+import { Product, PRODUCT_COLLECTION } from "../products/products.model";
 import { createOrder } from "../orders/orders.service";
 import type { ShippingAddress } from "../orders/orders.model";
 
-function getCartCollection() {
-  return getDb().collection<Cart>(CART_COLLECTION);
+const USER_COLLECTION = "user";
+const CART_FIELD = "cartItems";
+
+interface UserCartDocument extends Document {
+  cartItems?: CartItem[];
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+function getUserCollection() {
+  return getDb().collection<UserCartDocument>(USER_COLLECTION);
 }
 
 function getProductCollection() {
@@ -29,29 +32,62 @@ function validateProductId(id: string) {
   return new ObjectId(id);
 }
 
-// Find or Create Cart
-async function getOrCreateCart(buyerId: string) {
-  let cart = await getCartCollection().findOne({ buyerId });
-
-  if (!cart) {
-    const now = new Date();
-
-    const newCart: Cart = {
-      buyerId,
-      items: [],
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const result = await getCartCollection().insertOne(newCart);
-
-    cart = {
-      ...newCart,
-      _id: result.insertedId,
-    };
+function validateBuyerId(id: string) {
+  if (!ObjectId.isValid(id)) {
+    throw Object.assign(new Error("Invalid buyer ID"), {
+      statusCode: 400,
+    });
   }
 
-  return cart;
+  return new ObjectId(id);
+}
+
+// Find or Initialize Cart
+async function getOrCreateCart(buyerId: string): Promise<Cart> {
+  const user = await getUserCollection().findOne(
+    { _id: validateBuyerId(buyerId) },
+    {
+      projection: {
+        cartItems: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    },
+  );
+
+  if (!user) {
+    throw Object.assign(new Error("User not found"), {
+      statusCode: 404,
+    });
+  }
+
+  const now = new Date();
+
+  return {
+    buyerId,
+    items: Array.isArray(user.cartItems) ? user.cartItems : [],
+    createdAt: user.createdAt || now,
+    updatedAt: user.updatedAt || now,
+  };
+}
+
+// Save Cart
+async function saveCart(buyerId: string, items: CartItem[]) {
+  const result = await getUserCollection().updateOne(
+    { _id: validateBuyerId(buyerId) },
+    {
+      $set: {
+        [CART_FIELD]: items,
+        updatedAt: new Date(),
+      },
+    } as any,
+  );
+
+  if (result.matchedCount === 0) {
+    throw Object.assign(new Error("User not found"), {
+      statusCode: 404,
+    });
+  }
 }
 
 // Get Cart
@@ -80,23 +116,23 @@ export async function getCart(buyerId: string) {
         available: Boolean(
           product &&
           product.status === "Approved" &&
-          product.stock >= item.quantity
+          product.stock >= item.quantity,
         ),
         itemTotal: product
           ? product.price * item.quantity
           : 0,
       };
-    })
+    }),
   );
 
   const subtotal = items.reduce(
     (total, item) => total + item.itemTotal,
-    0
+    0,
   );
 
   const totalItems = items.reduce(
     (total, item) => total + item.quantity,
-    0
+    0,
   );
 
   return {
@@ -112,8 +148,14 @@ export async function getCart(buyerId: string) {
 export async function addToCart(
   buyerId: string,
   productId: string,
-  quantity: number
+  quantity: number,
 ) {
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    throw Object.assign(new Error("Invalid quantity"), {
+      statusCode: 400,
+    });
+  }
+
   const id = validateProductId(productId);
 
   const product = await getProductCollection().findOne({
@@ -130,7 +172,7 @@ export async function addToCart(
   const cart = await getOrCreateCart(buyerId);
 
   const existingItem = cart.items.find(
-    (item) => item.productId === productId
+    (item) => item.productId === productId,
   );
 
   const newQuantity = existingItem
@@ -140,30 +182,17 @@ export async function addToCart(
   if (newQuantity > product.stock) {
     throw Object.assign(
       new Error(`Only ${product.stock} items are available`),
-      { statusCode: 400 }
+      { statusCode: 400 },
     );
   }
 
   if (existingItem) {
     existingItem.quantity = newQuantity;
   } else {
-    cart.items.push({
-      productId,
-      quantity,
-    });
+    cart.items.push({ productId, quantity });
   }
 
-  cart.updatedAt = new Date();
-
-  await getCartCollection().updateOne(
-    { buyerId },
-    {
-      $set: {
-        items: cart.items,
-        updatedAt: cart.updatedAt,
-      },
-    }
-  );
+  await saveCart(buyerId, cart.items);
 
   return getCart(buyerId);
 }
@@ -172,8 +201,14 @@ export async function addToCart(
 export async function updateCartQuantity(
   buyerId: string,
   productId: string,
-  quantity: number
+  quantity: number,
 ) {
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    throw Object.assign(new Error("Invalid quantity"), {
+      statusCode: 400,
+    });
+  }
+
   const id = validateProductId(productId);
 
   const product = await getProductCollection().findOne({
@@ -190,14 +225,14 @@ export async function updateCartQuantity(
   if (quantity > product.stock) {
     throw Object.assign(
       new Error(`Only ${product.stock} items are available`),
-      { statusCode: 400 }
+      { statusCode: 400 },
     );
   }
 
   const cart = await getOrCreateCart(buyerId);
 
   const item = cart.items.find(
-    (entry) => entry.productId === productId
+    (entry) => entry.productId === productId,
   );
 
   if (!item) {
@@ -208,15 +243,7 @@ export async function updateCartQuantity(
 
   item.quantity = quantity;
 
-  await getCartCollection().updateOne(
-    { buyerId },
-    {
-      $set: {
-        items: cart.items,
-        updatedAt: new Date(),
-      },
-    }
-  );
+  await saveCart(buyerId, cart.items);
 
   return getCart(buyerId);
 }
@@ -224,14 +251,14 @@ export async function updateCartQuantity(
 // Remove Product from Cart
 export async function removeFromCart(
   buyerId: string,
-  productId: string
+  productId: string,
 ) {
   validateProductId(productId);
 
   const cart = await getOrCreateCart(buyerId);
 
   const updatedItems = cart.items.filter(
-    (item) => item.productId !== productId
+    (item) => item.productId !== productId,
   );
 
   if (updatedItems.length === cart.items.length) {
@@ -240,31 +267,14 @@ export async function removeFromCart(
     });
   }
 
-  await getCartCollection().updateOne(
-    { buyerId },
-    {
-      $set: {
-        items: updatedItems,
-        updatedAt: new Date(),
-      },
-    }
-  );
+  await saveCart(buyerId, updatedItems);
 
   return getCart(buyerId);
 }
 
 // Clear Cart
 export async function clearCart(buyerId: string) {
-  await getCartCollection().updateOne(
-    { buyerId },
-    {
-      $set: {
-        items: [],
-        updatedAt: new Date(),
-      },
-    }
-  );
-
+  await saveCart(buyerId, []);
   return true;
 }
 
@@ -273,7 +283,7 @@ export async function checkout(
   buyerId: string,
   buyerEmail: string,
   shippingAddress: ShippingAddress,
-  paymentMethod: string
+  paymentMethod: string,
 ) {
   const cart = await getOrCreateCart(buyerId);
 
@@ -294,14 +304,14 @@ export async function checkout(
     if (!product) {
       throw Object.assign(
         new Error("One or more products are unavailable"),
-        { statusCode: 400 }
+        { statusCode: 400 },
       );
     }
 
     if (product.stock < item.quantity) {
       throw Object.assign(
         new Error(`Insufficient stock for ${product.name}`),
-        { statusCode: 400 }
+        { statusCode: 400 },
       );
     }
 
@@ -311,7 +321,6 @@ export async function checkout(
     });
   }
 
-  // Orders module currently supports one seller per order.
   const sellerIds = new Set(
     await Promise.all(
       orderItems.map(async (item) => {
@@ -320,18 +329,17 @@ export async function checkout(
         });
 
         return product?.sellerId;
-      })
-    )
+      }),
+    ),
   );
 
   if (sellerIds.size !== 1 || sellerIds.has(undefined)) {
     throw Object.assign(
       new Error("Please checkout products from one seller at a time"),
-      { statusCode: 400 }
+      { statusCode: 400 },
     );
   }
 
-  // Create order using the existing Orders Module.
   const order = await createOrder(
     {
       items: orderItems,
@@ -339,10 +347,9 @@ export async function checkout(
       paymentMethod,
     },
     buyerId,
-    buyerEmail
+    buyerEmail,
   );
 
-  // Reduce stock after successful order creation.
   for (const item of orderItems) {
     await getProductCollection().updateOne(
       {
@@ -356,11 +363,10 @@ export async function checkout(
         $set: {
           updatedAt: new Date(),
         },
-      }
+      },
     );
   }
 
-  // Clear cart after order creation.
   await clearCart(buyerId);
 
   return order;

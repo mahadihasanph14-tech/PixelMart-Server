@@ -12,11 +12,10 @@ export interface Coupon {
   maxDiscount?: number;
   usageLimit: number;
   usageCount: number;
+  processedPaymentIds?: string[];
   startsAt: Date;
   expiresAt: Date;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
-
-export const COUPON_COLLECTION = "coupons";

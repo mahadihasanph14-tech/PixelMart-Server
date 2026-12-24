@@ -1,15 +1,13 @@
-import { ObjectId } from "mongodb";
+import { ObjectId, type Document } from "mongodb";
 import { getDb } from "../../config/db";
 
 const USER_COLLECTION = "user";
 const PRODUCT_COLLECTION = "products";
 const MAX_COMPARE_PRODUCTS = 4;
 
-type UserComparisonDocument = {
-  _id: ObjectId;
+interface UserComparisonDocument extends Document {
   compareProductIds?: string[];
-  [key: string]: unknown;
-};
+}
 
 function getUserCollection() {
   return getDb().collection<UserComparisonDocument>(USER_COLLECTION);
@@ -35,12 +33,12 @@ function validateProductId(productId: string) {
   return new ObjectId(productId);
 }
 
+// Get Comparison
 export async function getComparison(userId: string) {
-  const userObjectId = validateUserId(userId);
-
-  const user = await getUserCollection().findOne({
-    _id: userObjectId,
-  });
+  const user = await getUserCollection().findOne(
+    { _id: validateUserId(userId) },
+    { projection: { compareProductIds: 1 } },
+  );
 
   const productIds = user?.compareProductIds || [];
 
@@ -49,7 +47,7 @@ export async function getComparison(userId: string) {
   }
 
   const objectIds = productIds
-    .filter((id) => ObjectId.isValid(id))
+    .filter(ObjectId.isValid)
     .map((id) => new ObjectId(id));
 
   if (objectIds.length === 0) {
@@ -57,7 +55,7 @@ export async function getComparison(userId: string) {
   }
 
   return getDb()
-    .collection("products")
+    .collection(PRODUCT_COLLECTION)
     .find({
       _id: { $in: objectIds },
       status: "Approved",
@@ -65,15 +63,16 @@ export async function getComparison(userId: string) {
     .toArray();
 }
 
+// Add to Comparison
 export async function addToComparison(
   userId: string,
-  productId: string
+  productId: string,
 ) {
   const userObjectId = validateUserId(userId);
   const productObjectId = validateProductId(productId);
 
   const product = await getDb()
-    .collection("products")
+    .collection(PRODUCT_COLLECTION)
     .findOne({
       _id: productObjectId,
       status: "Approved",
@@ -104,58 +103,58 @@ export async function addToComparison(
   if (currentIds.length >= MAX_COMPARE_PRODUCTS) {
     throw Object.assign(
       new Error(`You can compare maximum ${MAX_COMPARE_PRODUCTS} products`),
-      { statusCode: 400 }
+      { statusCode: 400 },
     );
   }
 
   await getUserCollection().updateOne(
-  { _id: userObjectId },
-  {
-    $addToSet: {
-      compareProductIds: productId,
+    { _id: userObjectId },
+    {
+      $addToSet: {
+        compareProductIds: productId,
+      },
+      $set: {
+        updatedAt: new Date(),
+      },
     } as any,
-    $set: {
-      updatedAt: new Date(),
-    },
-  }
-);
+  );
 
   return getComparison(userId);
 }
 
+// Remove from Comparison
 export async function removeFromComparison(
   userId: string,
-  productId: string
+  productId: string,
 ) {
   const userObjectId = validateUserId(userId);
   validateProductId(productId);
 
   await getUserCollection().updateOne(
-  { _id: userObjectId },
-  {
-    $pull: {
-      compareProductIds: productId,
+    { _id: userObjectId },
+    {
+      $pull: {
+        compareProductIds: productId,
+      },
+      $set: {
+        updatedAt: new Date(),
+      },
     } as any,
-    $set: {
-      updatedAt: new Date(),
-    },
-  }
-);
+  );
 
   return getComparison(userId);
 }
 
+// Clear Comparison
 export async function clearComparison(userId: string) {
-  const userObjectId = validateUserId(userId);
-
   await getUserCollection().updateOne(
-    { _id: userObjectId },
+    { _id: validateUserId(userId) },
     {
       $set: {
         compareProductIds: [],
         updatedAt: new Date(),
       },
-    }
+    } as any,
   );
 
   return true;

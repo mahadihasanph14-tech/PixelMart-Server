@@ -5,51 +5,21 @@ import { randomUUID } from "node:crypto";
 
 import type { Order } from "../orders/orders.model";
 import { createOrder } from "../orders/orders.service";
-
-import {
-  Cart,
-  CART_COLLECTION,
-} from "../cart/cart.model";
-
-import {
-  Product,
-  PRODUCT_COLLECTION,
-} from "../products/products.model";
-
-import {
-  Coupon,
-  COUPON_COLLECTION,
-} from "../admin/admin-coupons.model";
-
-import type {
-  ShippingAddress,
-  OrderPayment,
-} from "../orders/orders.model";
-
-import {
-  safeCreateNotificationOnce,
-} from "../notifications/notifications.service";
+import { getCart } from "../cart/cart.service";
+import { Product, PRODUCT_COLLECTION } from "../products/products.model";
+import type { Coupon } from "../admin/admin-coupons.model";
+import type { ShippingAddress, OrderPayment } from "../orders/orders.model";
+import { safeCreateNotificationOnce } from "../notifications/notifications.service";
 
 function getOrderCollection() {
   return getDb().collection<Order>("orders");
-}
-
-function getCartCollection() {
-  return getDb().collection<Cart>(CART_COLLECTION);
 }
 
 function getProductCollection() {
   return getDb().collection<Product>(PRODUCT_COLLECTION);
 }
 
-function getCouponCollection() {
-  return getDb().collection<Coupon>(COUPON_COLLECTION);
-}
-
-function throwError(
-  message: string,
-  statusCode = 400,
-): never {
+function throwError(message: string, statusCode = 400): never {
   throw Object.assign(new Error(message), {
     statusCode,
   });
@@ -69,9 +39,16 @@ async function calculateCouponDiscount(
 
   const couponCode = code.trim().toUpperCase();
 
-  const coupon = await getCouponCollection().findOne({
-    code: couponCode,
-  });
+  const category = await getDb()
+    .collection("categories")
+    .findOne(
+      { "coupons.code": couponCode },
+      { projection: { coupons: 1 } },
+    );
+
+  const coupon = category?.coupons?.find(
+    (item: Coupon) => item.code === couponCode,
+  );
 
   if (!coupon) {
     throwError("Invalid coupon code");
@@ -91,10 +68,7 @@ async function calculateCouponDiscount(
     throwError("This coupon has expired");
   }
 
-  if (
-    coupon.usageLimit > 0 &&
-    coupon.usageCount >= coupon.usageLimit
-  ) {
+  if (coupon.usageLimit > 0 && coupon.usageCount >= coupon.usageLimit) {
     throwError("Coupon usage limit reached");
   }
 
@@ -110,10 +84,7 @@ async function calculateCouponDiscount(
       : coupon.discountValue;
 
   if (coupon.maxDiscount && coupon.maxDiscount > 0) {
-    discountAmount = Math.min(
-      discountAmount,
-      coupon.maxDiscount,
-    );
+    discountAmount = Math.min(discountAmount, coupon.maxDiscount);
   }
 
   discountAmount = Math.min(
@@ -138,9 +109,7 @@ export async function createCheckoutSession(
     throwError("Stripe is not configured", 503);
   }
 
-  const cart = await getCartCollection().findOne({
-    buyerId,
-  });
+  const cart = await getCart(buyerId);
 
   if (!cart || cart.items.length === 0) {
     throwError("Your cart is empty");
@@ -162,17 +131,12 @@ export async function createCheckoutSession(
       throwError("One or more products are unavailable");
     }
 
-    if (
-      !Number.isInteger(item.quantity) ||
-      item.quantity < 1
-    ) {
+    if (!Number.isInteger(item.quantity) || item.quantity < 1) {
       throwError(`Invalid quantity for ${product.name}`);
     }
 
     if (product.stock < item.quantity) {
-      throwError(
-        `Insufficient stock for ${product.name}`,
-      );
+      throwError(`Insufficient stock for ${product.name}`);
     }
 
     products.push(product);
@@ -180,43 +144,31 @@ export async function createCheckoutSession(
 
   const subtotal = products.reduce((total, product) => {
     const cartItem = cart.items.find(
-      (item) =>
-        item.productId === product._id!.toString(),
+      (item) => item.productId === product._id!.toString(),
     );
 
-    return (
-      total +
-      product.price * (cartItem?.quantity || 0)
-    );
+    return total + product.price * (cartItem?.quantity || 0);
   }, 0);
 
   const {
     couponCode: validatedCouponCode,
     discountAmount,
-  } = await calculateCouponDiscount(
-    couponCode,
-    subtotal,
-  );
+  } = await calculateCouponDiscount(couponCode, subtotal);
 
   const shippingCost = 0;
 
   const totalAmount = Math.max(
     0,
-    Math.round(
-      (subtotal + shippingCost - discountAmount) * 100,
-    ) / 100,
+    Math.round((subtotal + shippingCost - discountAmount) * 100) / 100,
   );
 
   if (totalAmount <= 0) {
-    throwError(
-      "Checkout amount must be greater than zero",
-    );
+    throwError("Checkout amount must be greater than zero");
   }
 
   const orderItems = products.map((product) => {
     const cartItem = cart.items.find(
-      (item) =>
-        item.productId === product._id!.toString(),
+      (item) => item.productId === product._id!.toString(),
     );
 
     return {
@@ -242,8 +194,7 @@ export async function createCheckoutSession(
 
     const lineItems = products.map((product) => {
       const cartItem = cart.items.find(
-        (item) =>
-          item.productId === product._id!.toString(),
+        (item) => item.productId === product._id!.toString(),
       );
 
       return {
@@ -255,9 +206,7 @@ export async function createCheckoutSession(
               ? [product.image]
               : [],
           },
-          unit_amount: Math.round(
-            product.price * 100,
-          ),
+          unit_amount: Math.round(product.price * 100),
         },
         quantity: cartItem!.quantity,
       };
@@ -267,61 +216,53 @@ export async function createCheckoutSession(
 
     if (discountAmount > 0) {
       const stripeCoupon = await stripe.coupons.create({
-        amount_off: Math.round(
-          discountAmount * 100,
-        ),
+        amount_off: Math.round(discountAmount * 100),
         currency: "usd",
         duration: "once",
-        name:
-          validatedCouponCode ||
-          "PixelMart Discount",
+        name: validatedCouponCode || "PixelMart Discount",
       });
 
       stripeCouponId = stripeCoupon.id;
     }
 
     const baseUrl = (
-      process.env.CLIENT_URL ||
-      "http://localhost:3000"
+      process.env.CLIENT_URL || "http://localhost:3000"
     ).replace(/\/$/, "");
 
-    const session =
-      await stripe.checkout.sessions.create({
-        mode: "payment",
-        payment_method_types: ["card"],
-        line_items: lineItems,
+    const session = await stripe.checkout.sessions.create({
+      mode: "payment",
+      payment_method_types: ["card"],
+      line_items: lineItems,
 
-        ...(stripeCouponId
-          ? {
-              discounts: [
-                {
-                  coupon: stripeCouponId,
-                },
-              ],
-            }
-          : {}),
+      ...(stripeCouponId
+        ? {
+            discounts: [
+              {
+                coupon: stripeCouponId,
+              },
+            ],
+          }
+        : {}),
 
-        customer_email: buyerEmail,
+      customer_email: buyerEmail,
 
-        metadata: {
-          orderId: order._id!.toString(),
-          buyerId,
-          couponCode: validatedCouponCode || "",
-        },
+      metadata: {
+        orderId: order._id!.toString(),
+        buyerId,
+        couponCode: validatedCouponCode || "",
+      },
 
-        success_url:
-          `${baseUrl}/checkout/success` +
-          `?session_id={CHECKOUT_SESSION_ID}`,
+      success_url:
+        `${baseUrl}/checkout/success` +
+        `?session_id={CHECKOUT_SESSION_ID}`,
 
-        cancel_url: `${baseUrl}/checkout/cancel`,
-      });
+      cancel_url: `${baseUrl}/checkout/cancel`,
+    });
 
     stripeSessionId = session.id;
 
     if (!session.url) {
-      throw new Error(
-        "Unable to create Stripe checkout URL",
-      );
+      throw new Error("Unable to create Stripe checkout URL");
     }
 
     const payment: OrderPayment = {
@@ -338,31 +279,28 @@ export async function createCheckoutSession(
       updatedAt: now,
     };
 
-    const updateResult =
-      await getOrderCollection().updateOne(
-        {
-          _id: order._id,
-          buyerId,
-          paymentStatus: "Pending",
+    const updateResult = await getOrderCollection().updateOne(
+      {
+        _id: order._id,
+        buyerId,
+        paymentStatus: "Pending",
+      },
+      {
+        $set: {
+          subtotal,
+          shippingCost,
+          discountAmount,
+          couponCode: validatedCouponCode,
+          totalAmount,
+          paymentMethod: "Stripe",
+          payment,
+          updatedAt: now,
         },
-        {
-          $set: {
-            subtotal,
-            shippingCost,
-            discountAmount,
-            couponCode: validatedCouponCode,
-            totalAmount,
-            paymentMethod: "Stripe",
-            payment,
-            updatedAt: now,
-          },
-        },
-      );
+      },
+    );
 
     if (updateResult.modifiedCount === 0) {
-      throw new Error(
-        "Unable to attach payment information to order",
-      );
+      throw new Error("Unable to attach payment information to order");
     }
 
     return {
@@ -378,14 +316,9 @@ export async function createCheckoutSession(
   } catch (error) {
     if (stripeSessionId) {
       try {
-        await stripe.checkout.sessions.expire(
-          stripeSessionId,
-        );
+        await stripe.checkout.sessions.expire(stripeSessionId);
       } catch (expireError) {
-        console.error(
-          "Stripe session expiration failed:",
-          expireError,
-        );
+        console.error("Stripe session expiration failed:", expireError);
       }
     }
 
@@ -419,16 +352,12 @@ export async function completePayment(
   const paymentMarker = orderId.toString();
 
   if (order.payment.status === "Refunded") {
-    throw new Error(
-      "Cannot complete a refunded payment",
-    );
+    throw new Error("Cannot complete a refunded payment");
   }
 
   if (
     eventId &&
-    order.payment.processedWebhookEventIds?.includes(
-      eventId,
-    ) &&
+    order.payment.processedWebhookEventIds?.includes(eventId) &&
     order.payment.fulfillmentStatus === "Completed"
   ) {
     return order.payment;
@@ -436,9 +365,7 @@ export async function completePayment(
 
   const now = new Date();
   const lockId = randomUUID();
-  const lockUntil = new Date(
-    now.getTime() + 5 * 60 * 1000,
-  );
+  const lockUntil = new Date(now.getTime() + 5 * 60 * 1000);
 
   const lockResult = await orderCollection.updateOne(
     {
@@ -466,8 +393,7 @@ export async function completePayment(
       $set: {
         "payment.status": "Paid",
         "payment.stripePaymentIntentId":
-          paymentIntentId ||
-          order.payment.stripePaymentIntentId,
+          paymentIntentId || order.payment.stripePaymentIntentId,
         "payment.fulfillmentStatus": "Processing",
         "payment.fulfillmentLockId": lockId,
         "payment.fulfillmentLockUntil": lockUntil,
@@ -476,8 +402,7 @@ export async function completePayment(
       ...(eventId
         ? {
             $addToSet: {
-              "payment.processedWebhookEventIds":
-                eventId,
+              "payment.processedWebhookEventIds": eventId,
             },
           }
         : {}),
@@ -493,10 +418,7 @@ export async function completePayment(
       throw new Error("Payment record not found");
     }
 
-    if (
-      latestOrder.payment.fulfillmentStatus ===
-      "Completed"
-    ) {
+    if (latestOrder.payment.fulfillmentStatus === "Completed") {
       return latestOrder.payment;
     }
 
@@ -504,9 +426,7 @@ export async function completePayment(
       throw new Error("Payment is marked as failed");
     }
 
-    throw new Error(
-      "Payment fulfillment is already processing",
-    );
+    throw new Error("Payment fulfillment is already processing");
   }
 
   try {
@@ -516,9 +436,7 @@ export async function completePayment(
     });
 
     if (!lockedOrder?.payment) {
-      throw new Error(
-        "Unable to acquire payment fulfillment lock",
-      );
+      throw new Error("Unable to acquire payment fulfillment lock");
     }
 
     const payment = lockedOrder.payment;
@@ -533,28 +451,22 @@ export async function completePayment(
       {
         $set: {
           paymentStatus: "Paid",
-          paymentId:
-            paymentIntentId || sessionId,
+          paymentId: paymentIntentId || sessionId,
           updatedAt: new Date(),
         },
       },
     );
 
     // Fulfill products exactly once
-    const fulfilledProductIds =
-      payment.fulfilledProductIds || [];
+    const fulfilledProductIds = payment.fulfilledProductIds || [];
 
     for (const item of lockedOrder.items) {
-      if (
-        fulfilledProductIds.includes(item.productId)
-      ) {
+      if (fulfilledProductIds.includes(item.productId)) {
         continue;
       }
 
       if (!ObjectId.isValid(item.productId)) {
-        throw new Error(
-          `Invalid product ID: ${item.productId}`,
-        );
+        throw new Error(`Invalid product ID: ${item.productId}`);
       }
 
       const productId = new ObjectId(item.productId);
@@ -584,22 +496,20 @@ export async function completePayment(
       );
 
       if (result.modifiedCount === 0) {
-        const existingProduct =
-          await getProductCollection().findOne({
-            _id: productId,
-          });
+        const existingProduct = await getProductCollection().findOne({
+          _id: productId,
+        });
 
         if (!existingProduct) {
-          throw new Error(
-            `Product not found: ${item.productId}`,
-          );
+          throw new Error(`Product not found: ${item.productId}`);
         }
 
-        const processedIds = (
-          existingProduct as Product & {
-            processedPaymentIds?: string[];
-          }
-        ).processedPaymentIds || [];
+        const processedIds =
+          (
+            existingProduct as Product & {
+              processedPaymentIds?: string[];
+            }
+          ).processedPaymentIds || [];
 
         if (!processedIds.includes(paymentMarker)) {
           throw new Error(
@@ -615,8 +525,7 @@ export async function completePayment(
         },
         {
           $addToSet: {
-            "payment.fulfilledProductIds":
-              item.productId,
+            "payment.fulfilledProductIds": item.productId,
           },
           $set: {
             "payment.updatedAt": new Date(),
@@ -626,53 +535,52 @@ export async function completePayment(
     }
 
     // Update coupon usage exactly once
-    if (
-      lockedOrder.couponCode &&
-      !payment.couponUsageApplied
-    ) {
-      const couponResult =
-        await getCouponCollection().updateOne(
-          {
-            code: lockedOrder.couponCode,
-            processedPaymentIds: {
-              $ne: paymentMarker,
-            },
-          },
+    if (lockedOrder.couponCode && !payment.couponUsageApplied) {
+      const couponCode = lockedOrder.couponCode;
+
+      const couponResult = await getDb()
+        .collection("categories")
+        .updateOne(
+          { "coupons.code": couponCode },
           {
             $inc: {
-              usageCount: 1,
+              "coupons.$[coupon].usageCount": 1,
             },
             $addToSet: {
-              processedPaymentIds: paymentMarker,
+              "coupons.$[coupon].processedPaymentIds": paymentMarker,
             },
             $set: {
-              updatedAt: new Date(),
+              "coupons.$[coupon].updatedAt": new Date(),
             },
+          } as any,
+          {
+            arrayFilters: [
+              {
+                "coupon.code": couponCode,
+                "coupon.processedPaymentIds": { $ne: paymentMarker },
+              },
+            ],
           },
         );
 
       if (couponResult.modifiedCount === 0) {
-        const coupon =
-          await getCouponCollection().findOne({
-            code: lockedOrder.couponCode,
-          });
+        const category = await getDb()
+          .collection("categories")
+          .findOne(
+            { "coupons.code": couponCode },
+            { projection: { coupons: 1 } },
+          );
+
+        const coupon = category?.coupons?.find(
+          (item: Coupon) => item.code === couponCode,
+        );
 
         if (!coupon) {
-          throw new Error(
-            "Coupon not found during payment fulfillment",
-          );
+          throw new Error("Coupon not found during payment fulfillment");
         }
 
-        const processedIds = (
-          coupon as Coupon & {
-            processedPaymentIds?: string[];
-          }
-        ).processedPaymentIds || [];
-
-        if (!processedIds.includes(paymentMarker)) {
-          throw new Error(
-            "Unable to update coupon usage",
-          );
+        if (!(coupon.processedPaymentIds || []).includes(paymentMarker)) {
+          throw new Error("Unable to update coupon usage");
         }
       }
 
@@ -692,25 +600,23 @@ export async function completePayment(
 
     // Clear purchased products from cart
     if (!payment.cartCleared) {
-      await getCartCollection().updateOne(
-        {
-          buyerId: lockedOrder.buyerId,
-        },
-        {
-          $pull: {
-            items: {
-              productId: {
-                $in: lockedOrder.items.map(
-                  (item) => item.productId,
-                ),
+      if (ObjectId.isValid(lockedOrder.buyerId)) {
+        await getDb()
+          .collection("user")
+          .updateOne(
+            { _id: new ObjectId(lockedOrder.buyerId) },
+            {
+              $pull: {
+                cartItems: {
+                  productId: {
+                    $in: lockedOrder.items.map((item) => item.productId),
+                  },
+                },
               },
-            },
-          },
-          $set: {
-            updatedAt: new Date(),
-          },
-        },
-      );
+              $set: { updatedAt: new Date() },
+            } as any,
+          );
+      }
 
       await orderCollection.updateOne(
         {
@@ -746,9 +652,7 @@ export async function completePayment(
     );
 
     if (completed.modifiedCount === 0) {
-      throw new Error(
-        "Unable to complete payment fulfillment",
-      );
+      throw new Error("Unable to complete payment fulfillment");
     }
 
     // Buyer notification
@@ -756,8 +660,7 @@ export async function completePayment(
       {
         userId: lockedOrder.buyerId,
         title: "Payment successful",
-        message:
-          `Your payment for order ${lockedOrder.orderNumber} was successful.`,
+        message: `Your payment for order ${lockedOrder.orderNumber} was successful.`,
         type: "Payment",
         link: "/dashboard/buyer/orders",
       },
@@ -779,8 +682,7 @@ export async function completePayment(
           {
             userId: sellerId,
             title: "New paid order",
-            message:
-              `A new paid order ${lockedOrder.orderNumber} includes your product(s).`,
+            message: `A new paid order ${lockedOrder.orderNumber} includes your product(s).`,
             type: "Order",
             link: "/dashboard/seller/orders",
           },
@@ -789,10 +691,9 @@ export async function completePayment(
       ),
     );
 
-    const completedOrder =
-      await orderCollection.findOne({
-        _id: orderId,
-      });
+    const completedOrder = await orderCollection.findOne({
+      _id: orderId,
+    });
 
     return completedOrder?.payment;
   } catch (error) {
@@ -817,10 +718,7 @@ export async function completePayment(
 }
 
 // Mark payment failed
-export async function failPayment(
-  sessionId: string,
-  eventId?: string,
-) {
+export async function failPayment(sessionId: string, eventId?: string) {
   const orderCollection = getOrderCollection();
 
   const order = await orderCollection.findOne({
@@ -831,10 +729,7 @@ export async function failPayment(
     throw new Error("Payment record not found");
   }
 
-  if (
-    order.payment.status === "Paid" ||
-    order.payment.status === "Refunded"
-  ) {
+  if (order.payment.status === "Paid" || order.payment.status === "Refunded") {
     return order.payment;
   }
 
@@ -855,8 +750,7 @@ export async function failPayment(
       ...(eventId
         ? {
             $addToSet: {
-              "payment.processedWebhookEventIds":
-                eventId,
+              "payment.processedWebhookEventIds": eventId,
             },
           }
         : {}),
@@ -875,8 +769,7 @@ export async function failPayment(
     {
       userId: order.buyerId,
       title: "Payment failed",
-      message:
-        `Payment for order ${order.orderNumber} could not be completed. Please try again.`,
+      message: `Payment for order ${order.orderNumber} could not be completed. Please try again.`,
       type: "Payment",
       link: "/dashboard/buyer/orders",
     },
@@ -891,9 +784,7 @@ export async function failPayment(
 }
 
 // Buyer payment history
-export async function getBuyerPayments(
-  buyerId: string,
-) {
+export async function getBuyerPayments(buyerId: string) {
   const orders = await getOrderCollection()
     .find({
       buyerId,
@@ -969,18 +860,13 @@ export async function verifyCheckoutSession(
     throwError("Payment record not found", 404);
   }
 
-  const session =
-    await stripe.checkout.sessions.retrieve(sessionId);
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
 
   if (session.metadata?.buyerId !== buyerId) {
-    throwError(
-      "Payment session ownership verification failed",
-      403,
-    );
+    throwError("Payment session ownership verification failed", 403);
   }
 
-  const isStripePaid =
-    session.payment_status === "paid";
+  const isStripePaid = session.payment_status === "paid";
 
   return {
     success: true,
@@ -990,12 +876,9 @@ export async function verifyCheckoutSession(
       amount: order.payment.amount,
       currency: order.payment.currency,
       status: order.payment.status,
-      fulfillmentStatus:
-        order.payment.fulfillmentStatus || "Pending",
+      fulfillmentStatus: order.payment.fulfillmentStatus || "Pending",
       stripePaymentStatus: session.payment_status,
-      isVerified:
-        isStripePaid &&
-        order.payment.status === "Paid",
+      isVerified: isStripePaid && order.payment.status === "Paid",
     },
   };
 }

@@ -8,5 +8,3 @@ export interface DownloadHistory {
   fileName: string;
   downloadedAt: Date;
 }
-
-export const DOWNLOAD_HISTORY_COLLECTION = "downloadHistory";

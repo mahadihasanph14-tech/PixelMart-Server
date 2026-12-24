@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import type { Coupon } from "../admin/admin-coupons.model";
 
 export interface Category {
   _id?: ObjectId;
@@ -7,6 +8,7 @@ export interface Category {
   description?: string;
   image?: string;
   isActive: boolean;
+  coupons?: Coupon[];
   createdAt: Date;
   updatedAt: Date;
 }

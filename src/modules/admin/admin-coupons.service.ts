@@ -1,6 +1,8 @@
 import { ObjectId } from "mongodb";
 import { getDb } from "../../config/db";
-import { COUPON_COLLECTION } from "./admin-coupons.model";
+import { CATEGORY_COLLECTION } from "../categories/categories.model";
+
+const GLOBAL_COUPON_CATEGORY = "__global_coupons__";
 
 function validateCoupon(data: any) {
   const code = String(data.code || "").trim().toUpperCase();
@@ -8,10 +10,12 @@ function validateCoupon(data: any) {
   const discountType = data.discountType;
   const discountValue = Number(data.discountValue);
   const minOrderAmount = Number(data.minOrderAmount || 0);
+
   const maxDiscount =
     data.maxDiscount === "" || data.maxDiscount == null
       ? undefined
       : Number(data.maxDiscount);
+
   const usageLimit = Number(data.usageLimit);
   const startsAt = new Date(data.startsAt);
   const expiresAt = new Date(data.expiresAt);
@@ -68,47 +72,94 @@ function validateCoupon(data: any) {
   };
 }
 
-export async function getAllCoupons(search = "", status = "all") {
+async function getCouponContainer() {
   const db = getDb();
-  const query: any = {};
+  const categories = db.collection(CATEGORY_COLLECTION);
+
+  await categories.updateOne(
+    { slug: GLOBAL_COUPON_CATEGORY },
+    {
+      $setOnInsert: {
+        name: "Global Coupons",
+        slug: GLOBAL_COUPON_CATEGORY,
+        description: "Internal coupon storage",
+        isActive: false,
+        coupons: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    },
+    { upsert: true },
+  );
+
+  const category = await categories.findOne({
+    slug: GLOBAL_COUPON_CATEGORY,
+  });
+
+  if (!category) {
+    throw new Error("Coupon storage could not be initialized");
+  }
+
+  return category;
+}
+
+export async function getAllCoupons(
+  search = "",
+  status = "all",
+) {
+  const db = getDb();
+
+  const categories = await db
+    .collection(CATEGORY_COLLECTION)
+    .find({ coupons: { $exists: true } })
+    .toArray();
+
+  let coupons = categories.flatMap((category: any) =>
+    Array.isArray(category.coupons) ? category.coupons : [],
+  );
 
   if (search.trim()) {
-    query.$or = [
-      { code: { $regex: search.trim(), $options: "i" } },
-      { description: { $regex: search.trim(), $options: "i" } },
-    ];
+    const searchText = search.trim().toLowerCase();
+
+    coupons = coupons.filter(
+      (coupon: any) =>
+        coupon.code?.toLowerCase().includes(searchText) ||
+        coupon.description?.toLowerCase().includes(searchText),
+    );
   }
 
   if (status === "active") {
-    query.isActive = true;
+    coupons = coupons.filter((coupon: any) => coupon.isActive);
   } else if (status === "inactive") {
-    query.isActive = false;
+    coupons = coupons.filter((coupon: any) => !coupon.isActive);
   }
 
-  const coupons = await db
-    .collection(COUPON_COLLECTION)
-    .find(query)
-    .sort({ createdAt: -1 })
-    .toArray();
-
-  return coupons;
+  return coupons.sort(
+    (a: any, b: any) =>
+      new Date(b.createdAt).getTime() -
+      new Date(a.createdAt).getTime(),
+  );
 }
 
 export async function createCoupon(data: any) {
   const db = getDb();
+  const categories = db.collection(CATEGORY_COLLECTION);
+
   const couponData = validateCoupon(data);
 
-  const existing = await db.collection(COUPON_COLLECTION).findOne({
-    code: couponData.code,
+  const existing = await categories.findOne({
+    "coupons.code": couponData.code,
   });
 
   if (existing) {
     throw new Error("Coupon code already exists");
   }
 
+  const container = await getCouponContainer();
   const now = new Date();
 
   const coupon = {
+    _id: new ObjectId(),
     ...couponData,
     usageCount: 0,
     isActive: data.isActive !== false,
@@ -116,23 +167,32 @@ export async function createCoupon(data: any) {
     updatedAt: now,
   };
 
-  const result = await db.collection(COUPON_COLLECTION).insertOne(coupon);
+  await categories.updateOne(
+    { _id: container._id },
+    {
+      $push: { coupons: coupon } as any,
+      $set: { updatedAt: now },
+    },
+  );
 
-  return {
-    ...coupon,
-    _id: result.insertedId,
-  };
+  return coupon;
 }
 
-export async function updateCoupon(couponId: string, data: any) {
+export async function updateCoupon(
+  couponId: string,
+  data: any,
+) {
   const db = getDb();
+  const categories = db.collection(CATEGORY_COLLECTION);
 
   if (!ObjectId.isValid(couponId)) {
     throw new Error("Invalid coupon ID");
   }
 
-  const existing = await db.collection(COUPON_COLLECTION).findOne({
-    _id: new ObjectId(couponId),
+  const id = new ObjectId(couponId);
+
+  const existing = await categories.findOne({
+    "coupons._id": id,
   });
 
   if (!existing) {
@@ -141,22 +201,36 @@ export async function updateCoupon(couponId: string, data: any) {
 
   const couponData = validateCoupon(data);
 
-  const duplicate = await db.collection(COUPON_COLLECTION).findOne({
-    code: couponData.code,
-    _id: { $ne: new ObjectId(couponId) },
+  const duplicate = await categories.findOne({
+    "coupons.code": couponData.code,
+    "coupons._id": { $ne: id },
   });
 
   if (duplicate) {
     throw new Error("Another coupon already uses this code");
   }
 
-  await db.collection(COUPON_COLLECTION).updateOne(
-    { _id: new ObjectId(couponId) },
+  const now = new Date();
+
+  await categories.updateOne(
+    {
+      _id: existing._id,
+      "coupons._id": id,
+    },
     {
       $set: {
-        ...couponData,
-        isActive: data.isActive !== false,
-        updatedAt: new Date(),
+        "coupons.$.code": couponData.code,
+        "coupons.$.description": couponData.description,
+        "coupons.$.discountType": couponData.discountType,
+        "coupons.$.discountValue": couponData.discountValue,
+        "coupons.$.minOrderAmount": couponData.minOrderAmount,
+        "coupons.$.maxDiscount": couponData.maxDiscount,
+        "coupons.$.usageLimit": couponData.usageLimit,
+        "coupons.$.startsAt": couponData.startsAt,
+        "coupons.$.expiresAt": couponData.expiresAt,
+        "coupons.$.isActive": data.isActive !== false,
+        "coupons.$.updatedAt": now,
+        updatedAt: now,
       },
     },
   );
@@ -168,16 +242,23 @@ export async function updateCoupon(couponId: string, data: any) {
 
 export async function deleteCoupon(couponId: string) {
   const db = getDb();
+  const categories = db.collection(CATEGORY_COLLECTION);
 
   if (!ObjectId.isValid(couponId)) {
     throw new Error("Invalid coupon ID");
   }
 
-  const result = await db.collection(COUPON_COLLECTION).deleteOne({
-    _id: new ObjectId(couponId),
-  });
+  const result = await categories.updateOne(
+    { "coupons._id": new ObjectId(couponId) },
+    {
+      $pull: {
+        coupons: { _id: new ObjectId(couponId) },
+      } as any,
+      $set: { updatedAt: new Date() },
+    },
+  );
 
-  if (!result.deletedCount) {
+  if (!result.modifiedCount) {
     throw new Error("Coupon not found");
   }
 

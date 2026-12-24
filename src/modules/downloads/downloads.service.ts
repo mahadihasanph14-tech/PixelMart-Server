@@ -1,16 +1,19 @@
 import {
   GridFSBucket,
   ObjectId,
+  type Document,
 } from "mongodb";
 
 import { getDb } from "../../config/db";
 import { Order } from "../orders/orders.model";
-import {
-  DOWNLOAD_HISTORY_COLLECTION,
-  DownloadHistory,
-} from "./downloads.model";
+import { DownloadHistory } from "./downloads.model";
 
 const BUCKET_NAME = "pixelmartFiles";
+const USER_COLLECTION = "user";
+
+interface UserDownloadDocument extends Document {
+  downloadHistory?: DownloadHistory[];
+}
 
 function getBucket() {
   return new GridFSBucket(getDb(), {
@@ -59,7 +62,6 @@ export async function uploadProductFile(
 
   const bucket = getBucket();
 
-  // Remove previous file if it exists
   if (
     typeof product.fileStorageKey === "string" &&
     ObjectId.isValid(product.fileStorageKey)
@@ -80,7 +82,7 @@ export async function uploadProductFile(
 
   await new Promise<void>((resolve, reject) => {
     uploadStream.on("error", reject);
-    uploadStream.on("finish", () => resolve());
+    uploadStream.on("finish", resolve);
     uploadStream.end(buffer);
   });
 
@@ -113,7 +115,10 @@ export async function getBuyerDownloads(buyerId: string) {
     .collection<Order>("orders")
     .find({
       buyerId,
-      paymentStatus: "Paid",
+      $or: [
+        { "payment.status": "Paid" },
+        { paymentStatus: "Paid" },
+      ],
     })
     .sort({ createdAt: -1 })
     .toArray();
@@ -172,7 +177,10 @@ export async function downloadProductFile(
 
   const paidOrder = await db.collection<Order>("orders").findOne({
     buyerId,
-    paymentStatus: "Paid",
+    $or: [
+      { "payment.status": "Paid" },
+      { paymentStatus: "Paid" },
+    ],
     "items.productId": productId,
   });
 
@@ -196,7 +204,6 @@ export async function downloadProductFile(
   }
 
   const fileId = new ObjectId(String(product.fileStorageKey));
-
   const bucket = getBucket();
 
   const files = await bucket.find({ _id: fileId }).toArray();
@@ -210,6 +217,7 @@ export async function downloadProductFile(
   const file = files[0];
 
   const history: DownloadHistory = {
+    _id: new ObjectId(),
     buyerId,
     productId,
     productName: product.name,
@@ -217,9 +225,14 @@ export async function downloadProductFile(
     downloadedAt: new Date(),
   };
 
-  await db
-    .collection<DownloadHistory>(DOWNLOAD_HISTORY_COLLECTION)
-    .insertOne(history);
+  await db.collection<UserDownloadDocument>(USER_COLLECTION).updateOne(
+    { _id: new ObjectId(buyerId) },
+    {
+      $push: {
+        downloadHistory: history,
+      },
+    } as any
+  );
 
   return {
     stream: bucket.openDownloadStream(fileId),
@@ -233,9 +246,20 @@ export async function downloadProductFile(
 
 // Download History
 export async function getDownloadHistory(buyerId: string) {
-  return getDb()
-    .collection<DownloadHistory>(DOWNLOAD_HISTORY_COLLECTION)
-    .find({ buyerId })
-    .sort({ downloadedAt: -1 })
-    .toArray();
+  const user = await getDb()
+    .collection<UserDownloadDocument>(USER_COLLECTION)
+    .findOne(
+      { _id: new ObjectId(buyerId) },
+      {
+        projection: {
+          downloadHistory: 1,
+        },
+      }
+    );
+
+  return (user?.downloadHistory || []).sort(
+    (a, b) =>
+      new Date(b.downloadedAt).getTime() -
+      new Date(a.downloadedAt).getTime()
+  );
 }
