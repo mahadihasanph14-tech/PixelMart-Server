@@ -21,8 +21,15 @@ export async function getSellerAnalytics(sellerId: string) {
   };
 
   const paidSellerOrderFilter = {
-    paymentStatus: "Paid",
-    ...sellerOrderFilter,
+    $and: [
+      sellerOrderFilter,
+      {
+        $or: [
+          { paymentStatus: "Paid" },
+          { "payment.status": "Paid" },
+        ],
+      },
+    ],
   };
 
   const [
@@ -103,7 +110,6 @@ export async function getSellerAnalytics(sellerId: string) {
     revenueResult[0]?.unitsSold || 0
   );
 
-  // PixelMart platform commission: 10%
   const commissionRate = 10;
 
   const commissionAmount =
@@ -127,9 +133,7 @@ export async function getSellerAnalytics(sellerId: string) {
     },
 
     monthlySales,
-
     topProducts,
-
     orderStatuses,
   };
 }

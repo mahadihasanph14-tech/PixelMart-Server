@@ -293,7 +293,10 @@ export async function checkout(
     });
   }
 
-  const orderItems = [];
+  const orderItems: {
+    productId: string;
+    quantity: number;
+  }[] = [];
 
   for (const item of cart.items) {
     const product = await getProductCollection().findOne({
@@ -321,25 +324,6 @@ export async function checkout(
     });
   }
 
-  const sellerIds = new Set(
-    await Promise.all(
-      orderItems.map(async (item) => {
-        const product = await getProductCollection().findOne({
-          _id: validateProductId(item.productId),
-        });
-
-        return product?.sellerId;
-      }),
-    ),
-  );
-
-  if (sellerIds.size !== 1 || sellerIds.has(undefined)) {
-    throw Object.assign(
-      new Error("Please checkout products from one seller at a time"),
-      { statusCode: 400 },
-    );
-  }
-
   const order = await createOrder(
     {
       items: orderItems,
@@ -350,21 +334,66 @@ export async function checkout(
     buyerEmail,
   );
 
-  for (const item of orderItems) {
-    await getProductCollection().updateOne(
-      {
-        _id: validateProductId(item.productId),
-        stock: { $gte: item.quantity },
-      },
-      {
-        $inc: {
-          stock: -item.quantity,
+  const updatedProducts: typeof orderItems = [];
+
+  try {
+    for (const item of orderItems) {
+      const result = await getProductCollection().updateOne(
+        {
+          _id: validateProductId(item.productId),
+          status: "Approved",
+          stock: { $gte: item.quantity },
         },
-        $set: {
-          updatedAt: new Date(),
+        {
+          $inc: {
+            stock: -item.quantity,
+          },
+          $set: {
+            updatedAt: new Date(),
+          },
         },
-      },
-    );
+      );
+
+      if (result.modifiedCount !== 1) {
+        throw new Error(
+          `Stock is no longer available for product ${item.productId}`,
+        );
+      }
+
+      updatedProducts.push(item);
+    }
+  } catch (error) {
+    for (const item of updatedProducts) {
+      await getProductCollection().updateOne(
+        {
+          _id: validateProductId(item.productId),
+        },
+        {
+          $inc: {
+            stock: item.quantity,
+          },
+          $set: {
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+
+    if (order._id) {
+      await getDb().collection("orders").updateOne(
+        { _id: order._id },
+        {
+          $set: {
+            orderStatus: "Cancelled",
+            paymentStatus: "Failed",
+            "items.$[].status": "Cancelled",
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+
+    throw error;
   }
 
   await clearCart(buyerId);

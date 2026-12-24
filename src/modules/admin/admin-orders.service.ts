@@ -21,28 +21,44 @@ export async function getAllOrders(filters: {
   const page = Math.max(1, Number(filters.page) || 1);
   const limit = Math.min(100, Math.max(1, Number(filters.limit) || 10));
 
-  const query: any = {};
+  const conditions: any[] = [];
 
   if (filters.status && filters.status !== "All") {
-    query.status = filters.status;
+    conditions.push({
+      $or: [
+        { orderStatus: filters.status },
+        { status: filters.status },
+      ],
+    });
   }
 
   if (filters.paymentStatus && filters.paymentStatus !== "All") {
-    query.paymentStatus = filters.paymentStatus;
+    conditions.push({
+      $or: [
+        { paymentStatus: filters.paymentStatus },
+        { "payment.status": filters.paymentStatus },
+      ],
+    });
   }
 
   if (filters.search?.trim()) {
     const search = filters.search.trim();
 
-    query.$or = [
+    const searchConditions: any[] = [
       { orderNumber: { $regex: search, $options: "i" } },
       { buyerEmail: { $regex: search, $options: "i" } },
     ];
 
     if (ObjectId.isValid(search)) {
-      query.$or.push({ _id: new ObjectId(search) });
+      searchConditions.push({ _id: new ObjectId(search) });
     }
+
+    conditions.push({ $or: searchConditions });
   }
+
+  const query = conditions.length > 0
+    ? { $and: conditions }
+    : {};
 
   const collection = getDb().collection(ORDER_COLLECTION);
 
@@ -97,34 +113,42 @@ export async function updateOrderStatus(
   }
 
   const collection = getDb().collection(ORDER_COLLECTION);
+  const objectId = new ObjectId(orderId);
 
   const order = await collection.findOne({
-    _id: new ObjectId(orderId),
+    _id: objectId,
   });
 
   if (!order) {
     throw new Error("Order not found");
   }
 
-  if (
-    status !== "Cancelled" &&
-    order.paymentStatus !== "Paid"
-  ) {
+  const isPaid =
+    order.paymentStatus === "Paid" ||
+    (order.payment as { status?: string } | undefined)?.status === "Paid";
+
+  if (status !== "Cancelled" && !isPaid) {
     throw new Error("Only paid orders can be processed");
   }
 
+  const updateFields: Record<string, unknown> = {
+    orderStatus: status,
+    updatedAt: new Date(),
+  };
+
   await collection.updateOne(
-    { _id: new ObjectId(orderId) },
+    { _id: objectId },
     {
       $set: {
-        status,
-        updatedAt: new Date(),
+        ...updateFields,
+        "items.$[].status": status,
       },
     }
   );
 
   return {
     message: "Order status updated successfully",
+    orderStatus: status,
     status,
   };
 }

@@ -10,6 +10,14 @@ export async function getBuyerAnalytics(buyerId: string) {
   const db = getDb();
   const orders = db.collection("orders");
 
+  const paidOrderFilter = {
+    buyerId,
+    $or: [
+      { paymentStatus: "Paid" },
+      { "payment.status": "Paid" },
+    ],
+  };
+
   const [
     totalOrders,
     paidOrders,
@@ -23,14 +31,14 @@ export async function getBuyerAnalytics(buyerId: string) {
   ] = await Promise.all([
     orders.countDocuments({ buyerId }),
 
-    orders.countDocuments({
-      buyerId,
-      paymentStatus: "Paid",
-    }),
+    orders.countDocuments(paidOrderFilter),
 
     orders.countDocuments({
       buyerId,
-      orderStatus: "Pending",
+      $or: [
+        { paymentStatus: "Pending" },
+        { "payment.status": "Pending" },
+      ],
     }),
 
     orders.countDocuments({
@@ -40,10 +48,7 @@ export async function getBuyerAnalytics(buyerId: string) {
 
     orders.aggregate([
       {
-        $match: {
-          buyerId,
-          paymentStatus: "Paid",
-        },
+        $match: paidOrderFilter,
       },
       {
         $group: {
@@ -75,6 +80,7 @@ export async function getBuyerAnalytics(buyerId: string) {
           totalAmount: 1,
           orderStatus: 1,
           paymentStatus: 1,
+          "payment.status": 1,
           createdAt: 1,
         },
       }
@@ -87,7 +93,9 @@ export async function getBuyerAnalytics(buyerId: string) {
       paidOrders,
       pendingOrders,
       cancelledOrders,
-      totalSpending: spendingResult[0]?.totalSpending || 0,
+      totalSpending: Number(
+        spendingResult[0]?.totalSpending || 0
+      ),
     },
 
     monthlySpending: monthlySpending.map((item) => ({

@@ -1,14 +1,19 @@
 import type { Document } from "mongodb";
 
+const paidOrderMatch = (buyerId: string): Document => ({
+  $match: {
+    buyerId,
+    $or: [
+      { paymentStatus: "Paid" },
+      { "payment.status": "Paid" },
+    ],
+  },
+});
+
 export const buyerMonthlySpendingPipeline = (
   buyerId: string
 ): Document[] => [
-  {
-    $match: {
-      buyerId,
-      paymentStatus: "Paid",
-    },
-  },
+  paidOrderMatch(buyerId),
   {
     $group: {
       _id: {
@@ -51,12 +56,7 @@ export const buyerOrderStatusPipeline = (
 export const buyerCategorySpendingPipeline = (
   buyerId: string
 ): Document[] => [
-  {
-    $match: {
-      buyerId,
-      paymentStatus: "Paid",
-    },
-  },
+  paidOrderMatch(buyerId),
   {
     $unwind: "$items",
   },

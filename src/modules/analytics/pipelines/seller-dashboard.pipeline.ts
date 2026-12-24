@@ -5,9 +5,13 @@ export const sellerMonthlySalesPipeline = (
 ): Document[] => [
   {
     $match: {
-      paymentStatus: "Paid",
-      $or: [
-        { sellerId },
+      $and: [
+        {
+          $or: [
+            { paymentStatus: "Paid" },
+            { "payment.status": "Paid" },
+          ],
+        },
         { "items.sellerId": sellerId },
       ],
     },
@@ -62,9 +66,13 @@ export const sellerTopProductsPipeline = (
 ): Document[] => [
   {
     $match: {
-      paymentStatus: "Paid",
-      $or: [
-        { sellerId },
+      $and: [
+        {
+          $or: [
+            { paymentStatus: "Paid" },
+            { "payment.status": "Paid" },
+          ],
+        },
         { "items.sellerId": sellerId },
       ],
     },
@@ -111,23 +119,22 @@ export const sellerOrderStatusPipeline = (
 ): Document[] => [
   {
     $match: {
-      $or: [
-        { sellerId },
-        { "items.sellerId": sellerId },
-      ],
+      "items.sellerId": sellerId,
+    },
+  },
+  {
+    $unwind: "$items",
+  },
+  {
+    $match: {
+      "items.sellerId": sellerId,
     },
   },
   {
     $group: {
       _id: {
-        orderId: "$_id",
-        status: "$orderStatus",
+        $ifNull: ["$items.status", "$orderStatus"],
       },
-    },
-  },
-  {
-    $group: {
-      _id: "$_id.status",
       count: {
         $sum: 1,
       },

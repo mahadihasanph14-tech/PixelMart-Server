@@ -27,6 +27,28 @@ function generateOrderNumber() {
   return `PM-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 }
 
+function calculateOverallStatus(items: Order["items"]): OrderStatus {
+  const statuses = items.map((item) => item.status || "Pending");
+
+  if (statuses.every((status) => status === "Cancelled")) {
+    return "Cancelled";
+  }
+
+  if (statuses.every((status) => status === "Delivered")) {
+    return "Delivered";
+  }
+
+  if (statuses.some((status) => status === "Shipped")) {
+    return "Shipped";
+  }
+
+  if (statuses.some((status) => status === "Processing" || status === "Delivered")) {
+    return "Processing";
+  }
+
+  return "Pending";
+}
+
 export async function createOrder(
   data: CreateOrderInput,
   buyerId: string,
@@ -39,10 +61,9 @@ export async function createOrder(
   const uniqueIds = new Set(data.items.map((item) => item.productId));
 
   if (uniqueIds.size !== data.items.length) {
-    throw Object.assign(
-      new Error("Duplicate products are not allowed"),
-      { statusCode: 400 }
-    );
+    throw Object.assign(new Error("Duplicate products are not allowed"), {
+      statusCode: 400,
+    });
   }
 
   const products = await getDb()
@@ -54,10 +75,9 @@ export async function createOrder(
     .toArray();
 
   if (products.length !== data.items.length) {
-    throw Object.assign(
-      new Error("One or more products are unavailable"),
-      { statusCode: 400 }
-    );
+    throw Object.assign(new Error("One or more products are unavailable"), {
+      statusCode: 400,
+    });
   }
 
   const orderItems = data.items.map((item) => {
@@ -85,6 +105,7 @@ export async function createOrder(
       price: product.price,
       quantity: item.quantity,
       sellerId: product.sellerId,
+      status: "Pending" as OrderStatus,
     };
   });
 
@@ -102,25 +123,17 @@ export async function createOrder(
 
   const order: Order = {
     orderNumber: generateOrderNumber(),
-
     buyerId,
     buyerEmail,
-
     sellerId: sellerIds.length === 1 ? sellerIds[0] : "MULTI",
-
     items: orderItems,
-
     shippingAddress: data.shippingAddress,
-
     subtotal,
     shippingCost,
     totalAmount: subtotal + shippingCost,
-
     orderStatus: "Pending",
     paymentStatus: "Pending",
-
     paymentMethod: data.paymentMethod,
-
     createdAt: now,
     updatedAt: now,
   };
@@ -184,6 +197,7 @@ export async function cancelBuyerOrder(
     {
       $set: {
         orderStatus: "Cancelled",
+        "items.$[].status": "Cancelled",
         updatedAt: now,
       },
     }
@@ -200,11 +214,7 @@ export async function cancelBuyerOrder(
 
   if (order) {
     const sellerIds = [
-      ...new Set(
-        order.items
-          .map((item) => item.sellerId)
-          .filter((sellerId) => Boolean(sellerId))
-      ),
+      ...new Set(order.items.map((item) => item.sellerId)),
     ];
 
     await Promise.all(
@@ -234,49 +244,112 @@ export async function updateOrderStatus(
   const orderId = validateId(id);
   const now = new Date();
 
-  const filter: Record<string, unknown> = {
-    _id: orderId,
-  };
+  if (![
+    "Pending",
+    "Processing",
+    "Shipped",
+    "Delivered",
+    "Cancelled",
+  ].includes(status)) {
+    throw Object.assign(new Error("Invalid order status"), {
+      statusCode: 400,
+    });
+  }
+
+  const order = await getOrderById(id);
+
+  if (!order) {
+    throw Object.assign(new Error("Order not found"), {
+      statusCode: 404,
+    });
+  }
+
+  const isPaid =
+    order.paymentStatus === "Paid" ||
+    order.payment?.status === "Paid";
+
+  if (!isPaid && status !== "Cancelled") {
+    throw Object.assign(new Error("Only paid orders can be updated"), {
+      statusCode: 400,
+    });
+  }
 
   if (sellerId) {
-    filter["items.sellerId"] = sellerId;
+    const sellerItems = order.items.filter(
+      (item) => item.sellerId === sellerId
+    );
+
+    if (sellerItems.length === 0) {
+      throw Object.assign(new Error("You cannot update this order"), {
+        statusCode: 403,
+      });
+    }
+
+    const result = await getCollection().updateOne(
+      {
+        _id: orderId,
+        "items.sellerId": sellerId,
+      },
+      {
+        $set: {
+          "items.$[item].status": status,
+          updatedAt: now,
+        },
+      },
+      {
+        arrayFilters: [
+          { "item.sellerId": sellerId },
+        ],
+      }
+    );
+
+    if (result.matchedCount === 0) {
+      throw Object.assign(new Error("Order status update failed"), {
+        statusCode: 400,
+      });
+    }
+  } else {
+    await getCollection().updateOne(
+      { _id: orderId },
+      {
+        $set: {
+          "items.$[].status": status,
+          updatedAt: now,
+        },
+      }
+    );
   }
 
-  if (status !== "Cancelled") {
-    filter.paymentStatus = "Paid";
+  const updatedOrder = await getOrderById(id);
+
+  if (!updatedOrder) {
+    throw Object.assign(new Error("Order not found"), {
+      statusCode: 404,
+    });
   }
 
-  const result = await getCollection().updateOne(
-    filter,
+  const overallStatus = calculateOverallStatus(updatedOrder.items);
+
+  await getCollection().updateOne(
+    { _id: orderId },
     {
       $set: {
-        orderStatus: status,
+        orderStatus: overallStatus,
         updatedAt: now,
       },
     }
   );
 
-  if (result.matchedCount === 0) {
-    throw Object.assign(
-      new Error("Order not found or status update not allowed"),
-      { statusCode: 400 }
-    );
-  }
+  await safeCreateNotificationOnce(
+    {
+      userId: updatedOrder.buyerId,
+      title: "Order status updated",
+      message: `Your order ${updatedOrder.orderNumber} status has been updated to ${overallStatus}.`,
+      type: "Order",
+      link: "/dashboard/buyer/orders",
+    },
+    `order:status:${updatedOrder._id!.toString()}:${overallStatus}:${now.getTime()}`
+  );
 
-  const order = await getOrderById(id);
-
-  if (order) {
-    await safeCreateNotificationOnce(
-      {
-        userId: order.buyerId,
-        title: "Order status updated",
-        message: `Your order ${order.orderNumber} status has been updated to ${status}.`,
-        type: "Order",
-        link: "/dashboard/buyer/orders",
-      },
-      `order:status:${order._id!.toString()}:${status}:${now.getTime()}:${order.buyerId}`
-    );
-  }
-
-  return order;
+  return getOrderById(id);
 }

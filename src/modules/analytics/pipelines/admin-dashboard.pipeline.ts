@@ -1,11 +1,16 @@
 import type { Document } from "mongodb";
 
-export const adminMonthlySalesPipeline: Document[] = [
-  {
-    $match: {
-      paymentStatus: "Paid",
-    },
+const paidOrderMatch: Document = {
+  $match: {
+    $or: [
+      { paymentStatus: "Paid" },
+      { "payment.status": "Paid" },
+    ],
   },
+};
+
+export const adminMonthlySalesPipeline: Document[] = [
+  paidOrderMatch,
   {
     $group: {
       _id: {
@@ -39,11 +44,7 @@ export const adminOrderStatusPipeline: Document[] = [
 ];
 
 export const adminTopProductsPipeline: Document[] = [
-  {
-    $match: {
-      paymentStatus: "Paid",
-    },
-  },
+  paidOrderMatch,
   {
     $unwind: "$items",
   },
@@ -72,11 +73,7 @@ export const adminTopProductsPipeline: Document[] = [
 ];
 
 export const adminCategorySalesPipeline: Document[] = [
-  {
-    $match: {
-      paymentStatus: "Paid",
-    },
-  },
+  paidOrderMatch,
   {
     $unwind: "$items",
   },

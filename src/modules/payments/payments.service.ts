@@ -441,7 +441,7 @@ export async function completePayment(
 
     const payment = lockedOrder.payment;
 
-    await orderCollection.updateOne(
+        await orderCollection.updateOne(
       {
         _id: orderId,
         paymentStatus: {
@@ -454,6 +454,27 @@ export async function completePayment(
           paymentId: paymentIntentId || sessionId,
           updatedAt: new Date(),
         },
+      },
+    );
+
+    // Initialize missing item statuses after successful payment
+    await orderCollection.updateOne(
+      {
+        _id: orderId,
+      },
+      {
+        $set: {
+          "items.$[item].status": "Pending",
+        },
+      },
+      {
+        arrayFilters: [
+          {
+            "item.status": {
+              $exists: false,
+            },
+          },
+        ],
       },
     );
 

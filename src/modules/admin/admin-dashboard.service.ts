@@ -15,6 +15,13 @@ export async function getAdminDashboardStats() {
   const orders = db.collection("orders");
   const applications = db.collection("sellerApplications");
 
+  const paidOrderFilter = {
+    $or: [
+      { paymentStatus: "Paid" },
+      { "payment.status": "Paid" },
+    ],
+  };
+
   const [
     totalUsers,
     totalBuyers,
@@ -47,15 +54,13 @@ export async function getAdminDashboardStats() {
 
     orders.countDocuments(),
 
-    orders.countDocuments({ paymentStatus: "Paid" }),
+    orders.countDocuments(paidOrderFilter),
 
     applications.countDocuments({ status: "Pending" }),
 
     orders.aggregate([
       {
-        $match: {
-          paymentStatus: "Paid",
-        },
+        $match: paidOrderFilter,
       },
       {
         $group: {
@@ -87,6 +92,7 @@ export async function getAdminDashboardStats() {
           buyerEmail: 1,
           totalAmount: 1,
           paymentStatus: 1,
+          "payment.status": 1,
           orderStatus: 1,
           createdAt: 1,
         },
@@ -102,7 +108,7 @@ export async function getAdminDashboardStats() {
     orders.aggregate(adminCategorySalesPipeline).toArray(),
   ]);
 
-  const revenue = revenueResult[0]?.revenue || 0;
+  const revenue = Number(revenueResult[0]?.revenue || 0);
 
   const monthlySalesData = monthlySales.map((item) => ({
     month: `${item._id.year}-${String(item._id.month).padStart(2, "0")}`,
@@ -133,8 +139,8 @@ export async function getAdminDashboardStats() {
     recentOrders,
     monthlySales: monthlySalesData,
     orderStatuses,
-
     topProducts,
+
     categorySales: categorySales.map((item) => ({
       category: item._id,
       totalSales: item.totalSales,
