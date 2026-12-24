@@ -39,17 +39,9 @@ router.use(adminOnly);
 
 router.get("/admin/all", getAllCategoriesController);
 
-router.post(
-  "/",
-  validateCategoryInput,
-  createCategoryController
-);
+router.post("/", validateCategoryInput, createCategoryController);
 
-router.patch(
-  "/:id",
-  validateCategoryInput,
-  updateCategoryController
-);
+router.patch("/:id", validateCategoryInput, updateCategoryController);
 
 router.delete("/:id", deleteCategoryController);
 

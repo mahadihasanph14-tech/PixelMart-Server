@@ -12,7 +12,16 @@ export function validateCategoryInput(
   res: Response,
   next: NextFunction
 ) {
-  const { name, description, image, isActive } = req.body as CategoryInput;
+  const body = req.body;
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return res.status(400).json({
+      success: false,
+      message: "Request body is required",
+    });
+  }
+
+  const { name, description, image, isActive } = body as CategoryInput;
 
   if (typeof name !== "string" || !name.trim()) {
     return res.status(400).json({

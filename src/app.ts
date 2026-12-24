@@ -37,17 +37,14 @@ app.use(
     credentials: true,
   })
 );
-app.use("/api/categories", categoriesRoutes);
-app.use("/api/users", usersRoutes);
-app.use("/api/seller-applications", sellerApplicationRoutes);
-// Stripe Webhook needs the original raw request body.
+
+// Stripe webhook needs the original raw request body.
 app.use(
   "/api/payments/webhook",
   express.raw({ type: "application/json" })
 );
-app.use("/api/reviews", reviewsRoutes);
 
-// Normal JSON requests
+// Parse normal JSON requests before API routes.
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/", (_req, res) => {
@@ -58,6 +55,11 @@ app.get("/", (_req, res) => {
 });
 
 // API Routes
+app.use("/api/categories", categoriesRoutes);
+app.use("/api/users", usersRoutes);
+app.use("/api/seller-applications", sellerApplicationRoutes);
+app.use("/api/reviews", reviewsRoutes);
+
 app.use("/api/analytics", sellerAnalyticsRoutes);
 app.use("/api/analytics", buyerAnalyticsRoutes);
 app.use("/api/notifications", notificationsRoutes);
