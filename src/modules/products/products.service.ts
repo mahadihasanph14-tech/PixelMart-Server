@@ -32,6 +32,17 @@ function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// Generate a unique product slug.
+function generateSlug(name: string, id: ObjectId) {
+  const baseSlug = name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+  return `${baseSlug || "product"}-${id.toHexString().slice(-8)}`;
+}
+
 // Check whether category exists and is active.
 async function getActiveCategoryName(categoryName: string) {
   const name = categoryName.trim();
@@ -73,9 +84,12 @@ export async function createProduct(
   );
 
   const now = new Date();
+  const productId = new ObjectId();
 
   const product: Product = {
+    _id: productId,
     name: data.name.trim(),
+    slug: generateSlug(data.name, productId),
     description: data.description.trim(),
     category: activeCategoryName,
     price: Number(data.price),
@@ -90,12 +104,9 @@ export async function createProduct(
     updatedAt: now,
   };
 
-  const result = await getCollection().insertOne(product);
+  await getCollection().insertOne(product);
 
-  return {
-    ...product,
-    _id: result.insertedId,
-  };
+  return product;
 }
 
 // Get Seller Products

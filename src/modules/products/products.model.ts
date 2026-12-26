@@ -5,6 +5,7 @@ export type ProductStatus = "Pending" | "Approved" | "Rejected";
 export interface Product {
   _id?: ObjectId;
   name: string;
+  slug?: string;
   description: string;
   category: string;
   price: number;
