@@ -194,3 +194,79 @@ export async function getPublicSellerProfile(
     },
   };
 }
+  // Get Featured Sellers
+export async function getFeaturedSellers(limit = 6) {
+  const db = getDb();
+
+  const sellerProducts = await db
+    .collection(PRODUCT_COLLECTION)
+    .aggregate([
+      {
+        $match: {
+          status: "Approved",
+          sellerId: { $exists: true, $ne: "" },
+        },
+      },
+      {
+        $group: {
+          _id: "$sellerId",
+          productCount: { $sum: 1 },
+          totalSales: { $sum: { $ifNull: ["$totalSales", 0] } },
+        },
+      },
+      {
+        $sort: {
+          productCount: -1,
+          totalSales: -1,
+        },
+      },
+      {
+        $limit: Math.min(12, Math.max(1, limit)),
+      },
+    ])
+    .toArray();
+
+  if (sellerProducts.length === 0) {
+    return [];
+  }
+
+  const sellerIds = sellerProducts
+    .map((item) => item._id)
+    .filter((id) => ObjectId.isValid(id))
+    .map((id) => new ObjectId(id));
+
+  const sellers = await db
+    .collection(USER_COLLECTION)
+    .find(
+      {
+        _id: { $in: sellerIds },
+        role: "Seller",
+      },
+      {
+        projection: {
+          name: 1,
+          image: 1,
+          bio: 1,
+        },
+      }
+    )
+    .toArray();
+
+  const sellerMap = new Map(
+    sellers.map((seller) => [seller._id.toString(), seller])
+  );
+
+  return sellerProducts
+    .map((item) => {
+      const seller = sellerMap.get(String(item._id));
+
+      if (!seller) return null;
+
+      return {
+        ...seller,
+        productCount: item.productCount,
+        totalSales: item.totalSales,
+      };
+    })
+    .filter(Boolean);
+}

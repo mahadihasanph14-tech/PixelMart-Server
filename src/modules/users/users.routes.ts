@@ -4,12 +4,14 @@ import {
   getMyProfile,
   updateMyProfile,
   getPublicSellerProfile,
+  getFeaturedSellers,
 } from "./users.controller";
 
 const router = Router();
 
-// Public seller profile
+// Public seller routes
 router.get("/seller/:id", getPublicSellerProfile);
+router.get("/featured-sellers", getFeaturedSellers);
 
 // Private profile routes
 router.use(verifyToken);

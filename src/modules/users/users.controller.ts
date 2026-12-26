@@ -63,3 +63,21 @@ export async function getPublicSellerProfile(
     });
   }
 }
+export async function getFeaturedSellers(req: Request, res: Response) {
+  try {
+    const sellers = await usersService.getFeaturedSellers(6);
+
+    return res.status(200).json({
+      success: true,
+      sellers,
+      total: sellers.length,
+    });
+  } catch (error) {
+    const err = error as Error;
+
+    return res.status(500).json({
+      success: false,
+      message: err.message || "Failed to get featured sellers",
+    });
+  }
+}

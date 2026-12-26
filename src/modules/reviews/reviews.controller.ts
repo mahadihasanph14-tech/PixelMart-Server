@@ -125,3 +125,21 @@ export async function getSellerReviewsController(
     next(error);
   }
 }
+export async function getFeaturedReviews(req: Request, res: Response) {
+  try {
+    const reviews = await reviewsService.getFeaturedReviews(8);
+
+    return res.status(200).json({
+      success: true,
+      reviews,
+      total: reviews.length,
+    });
+  } catch (error) {
+    const err = error as Error;
+
+    return res.status(500).json({
+      success: false,
+      message: err.message || "Failed to get featured reviews",
+    });
+  }
+}

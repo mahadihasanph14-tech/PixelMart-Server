@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { verifyToken } from "../../middleware/verify-token";
 import {
+  getFeaturedReviews,
   getMyReviews,
   createReview,
   updateReview,
@@ -10,9 +11,11 @@ import {
 
 const router = Router();
 
+// Public featured reviews
+router.get("/featured", getFeaturedReviews);
+
 router.use(verifyToken);
 
-// Buyer-only middleware
 function buyerOnly(req: any, res: any, next: any) {
   if (req.user?.role !== "Buyer") {
     return res.status(403).json({
@@ -24,7 +27,6 @@ function buyerOnly(req: any, res: any, next: any) {
   next();
 }
 
-// Seller-only middleware
 function sellerOnly(req: any, res: any, next: any) {
   if (req.user?.role !== "Seller") {
     return res.status(403).json({
@@ -36,10 +38,8 @@ function sellerOnly(req: any, res: any, next: any) {
   next();
 }
 
-// Seller Reviews
 router.get("/seller", sellerOnly, getSellerReviewsController);
 
-// Buyer Reviews
 router.get("/my", buyerOnly, getMyReviews);
 router.post("/", buyerOnly, createReview);
 router.patch("/:id", buyerOnly, updateReview);

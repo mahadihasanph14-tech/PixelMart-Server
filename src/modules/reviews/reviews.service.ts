@@ -30,7 +30,7 @@ function validateComment(comment: string) {
   if (comment.trim().length > 1000) {
     throw Object.assign(
       new Error("Review comment cannot exceed 1000 characters"),
-      { statusCode: 400 }
+      { statusCode: 400 },
     );
   }
 
@@ -61,24 +61,23 @@ async function updateProductRating(productId: string) {
   const averageRating = result[0]?.averageRating || 0;
   const reviewCount = result[0]?.reviewCount || 0;
 
-  await getDb().collection("products").updateOne(
-    { _id: new ObjectId(productId) },
-    {
-      $set: {
-        averageRating: Number(averageRating.toFixed(2)),
-        reviewCount,
-        updatedAt: new Date(),
+  await getDb()
+    .collection("products")
+    .updateOne(
+      { _id: new ObjectId(productId) },
+      {
+        $set: {
+          averageRating: Number(averageRating.toFixed(2)),
+          reviewCount,
+          updatedAt: new Date(),
+        },
       },
-    }
-  );
+    );
 }
 
 // Get Buyer's Reviews
 export async function getMyReviews(buyerId: string) {
-  return getCollection()
-    .find({ buyerId })
-    .sort({ createdAt: -1 })
-    .toArray();
+  return getCollection().find({ buyerId }).sort({ createdAt: -1 }).toArray();
 }
 
 // Create Review
@@ -89,7 +88,7 @@ export async function createReview(
     productId: string;
     rating: number;
     comment: string;
-  }
+  },
 ) {
   if (!ObjectId.isValid(data.productId)) {
     throw Object.assign(new Error("Invalid product ID"), {
@@ -97,11 +96,7 @@ export async function createReview(
     });
   }
 
-  if (
-    !Number.isInteger(data.rating) ||
-    data.rating < 1 ||
-    data.rating > 5
-  ) {
+  if (!Number.isInteger(data.rating) || data.rating < 1 || data.rating > 5) {
     throw Object.assign(new Error("Rating must be between 1 and 5"), {
       statusCode: 400,
     });
@@ -131,7 +126,7 @@ export async function createReview(
   if (!purchasedOrder) {
     throw Object.assign(
       new Error("You can only review products you have purchased"),
-      { statusCode: 403 }
+      { statusCode: 403 },
     );
   }
 
@@ -141,10 +136,9 @@ export async function createReview(
   });
 
   if (existingReview) {
-    throw Object.assign(
-      new Error("You have already reviewed this product"),
-      { statusCode: 409 }
-    );
+    throw Object.assign(new Error("You have already reviewed this product"), {
+      statusCode: 409,
+    });
   }
 
   const now = new Date();
@@ -177,7 +171,7 @@ export async function createReview(
           type: "Review",
           link: "/dashboard/seller/reviews",
         },
-        `review:created:${result.insertedId.toString()}:${sellerId}`
+        `review:created:${result.insertedId.toString()}:${sellerId}`,
       );
     }
 
@@ -189,10 +183,9 @@ export async function createReview(
     const err = error as { code?: number };
 
     if (err.code === 11000) {
-      throw Object.assign(
-        new Error("You have already reviewed this product"),
-        { statusCode: 409 }
-      );
+      throw Object.assign(new Error("You have already reviewed this product"), {
+        statusCode: 409,
+      });
     }
 
     throw error;
@@ -206,16 +199,12 @@ export async function updateReview(
   data: {
     rating?: number;
     comment?: string;
-  }
+  },
 ) {
   const updateData: Record<string, unknown> = {};
 
   if (data.rating !== undefined) {
-    if (
-      !Number.isInteger(data.rating) ||
-      data.rating < 1 ||
-      data.rating > 5
-    ) {
+    if (!Number.isInteger(data.rating) || data.rating < 1 || data.rating > 5) {
       throw Object.assign(new Error("Rating must be between 1 and 5"), {
         statusCode: 400,
       });
@@ -257,7 +246,7 @@ export async function updateReview(
         ...updateData,
         updatedAt: new Date(),
       },
-    }
+    },
   );
 
   await updateProductRating(existingReview.productId);
@@ -269,10 +258,7 @@ export async function updateReview(
 }
 
 // Delete Own Review
-export async function deleteReview(
-  reviewId: string,
-  buyerId: string
-) {
+export async function deleteReview(reviewId: string, buyerId: string) {
   const id = validateId(reviewId);
 
   const existingReview = await getCollection().findOne({
@@ -309,7 +295,7 @@ export async function getSellerReviews(sellerId: string) {
           _id: 1,
           name: 1,
         },
-      }
+      },
     )
     .toArray();
 
@@ -318,10 +304,7 @@ export async function getSellerReviews(sellerId: string) {
   }
 
   const productMap = new Map(
-    products.map((product) => [
-      product._id.toString(),
-      product.name,
-    ])
+    products.map((product) => [product._id.toString(), product.name]),
   );
 
   const productIds = Array.from(productMap.keys());
@@ -336,7 +319,55 @@ export async function getSellerReviews(sellerId: string) {
 
   return reviews.map((review) => ({
     ...review,
-    productName:
-      productMap.get(review.productId) || review.productName,
+    productName: productMap.get(review.productId) || review.productName,
   }));
 }
+ // Get Featured Public Reviews
+  export async function getFeaturedReviews(limit = 8) {
+    const db = getDb();
+
+    const reviews = await getCollection()
+      .find({
+        rating: { $gte: 1, $lte: 5 },
+        comment: { $exists: true, $ne: "" },
+      })
+      .sort({ createdAt: -1 })
+      .limit(Math.min(20, Math.max(1, limit)))
+      .toArray();
+
+    if (reviews.length === 0) {
+      return [];
+    }
+
+    const productIds = [...new Set(reviews.map((review) => review.productId))]
+      .filter((id) => ObjectId.isValid(id))
+      .map((id) => new ObjectId(id));
+
+    const products = await db
+      .collection("products")
+      .find(
+        {
+          _id: { $in: productIds },
+          status: "Approved",
+        },
+        {
+          projection: {
+            name: 1,
+            image: 1,
+            category: 1,
+          },
+        },
+      )
+      .toArray();
+
+    const productMap = new Map(
+      products.map((product) => [product._id.toString(), product]),
+    );
+
+    return reviews
+      .filter((review) => productMap.has(review.productId))
+      .map((review) => ({
+        ...review,
+        product: productMap.get(review.productId),
+      }));
+  }
