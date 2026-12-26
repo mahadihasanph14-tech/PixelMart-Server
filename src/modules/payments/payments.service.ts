@@ -41,10 +41,7 @@ async function calculateCouponDiscount(
 
   const category = await getDb()
     .collection("categories")
-    .findOne(
-      { "coupons.code": couponCode },
-      { projection: { coupons: 1 } },
-    );
+    .findOne({ "coupons.code": couponCode }, { projection: { coupons: 1 } });
 
   const coupon = category?.coupons?.find(
     (item: Coupon) => item.code === couponCode,
@@ -87,10 +84,7 @@ async function calculateCouponDiscount(
     discountAmount = Math.min(discountAmount, coupon.maxDiscount);
   }
 
-  discountAmount = Math.min(
-    subtotal,
-    Math.round(discountAmount * 100) / 100,
-  );
+  discountAmount = Math.min(subtotal, Math.round(discountAmount * 100) / 100);
 
   return {
     couponCode,
@@ -150,10 +144,8 @@ export async function createCheckoutSession(
     return total + product.price * (cartItem?.quantity || 0);
   }, 0);
 
-  const {
-    couponCode: validatedCouponCode,
-    discountAmount,
-  } = await calculateCouponDiscount(couponCode, subtotal);
+  const { couponCode: validatedCouponCode, discountAmount } =
+    await calculateCouponDiscount(couponCode, subtotal);
 
   const shippingCost = 0;
 
@@ -225,9 +217,10 @@ export async function createCheckoutSession(
       stripeCouponId = stripeCoupon.id;
     }
 
-    const baseUrl = (
-      process.env.CLIENT_URL || "http://localhost:3000"
-    ).replace(/\/$/, "");
+    const baseUrl = (process.env.CLIENT_URL || "http://localhost:3000").replace(
+      /\/$/,
+      "",
+    );
 
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
@@ -253,8 +246,7 @@ export async function createCheckoutSession(
       },
 
       success_url:
-        `${baseUrl}/checkout/success` +
-        `?session_id={CHECKOUT_SESSION_ID}`,
+        `${baseUrl}/checkout/success` + `?session_id={CHECKOUT_SESSION_ID}`,
 
       cancel_url: `${baseUrl}/checkout/cancel`,
     });
@@ -441,7 +433,7 @@ export async function completePayment(
 
     const payment = lockedOrder.payment;
 
-        await orderCollection.updateOne(
+    await orderCollection.updateOne(
       {
         _id: orderId,
         paymentStatus: {
@@ -624,19 +616,16 @@ export async function completePayment(
       if (ObjectId.isValid(lockedOrder.buyerId)) {
         await getDb()
           .collection("user")
-          .updateOne(
-            { _id: new ObjectId(lockedOrder.buyerId) },
-            {
-              $pull: {
-                cartItems: {
-                  productId: {
-                    $in: lockedOrder.items.map((item) => item.productId),
-                  },
+          .updateOne({ _id: new ObjectId(lockedOrder.buyerId) }, {
+            $pull: {
+              cartItems: {
+                productId: {
+                  $in: lockedOrder.items.map((item) => item.productId),
                 },
               },
-              $set: { updatedAt: new Date() },
-            } as any,
-          );
+            },
+            $set: { updatedAt: new Date() },
+          } as any);
       }
 
       await orderCollection.updateOne(
@@ -663,6 +652,10 @@ export async function completePayment(
         $set: {
           "payment.status": "Paid",
           "payment.fulfillmentStatus": "Completed",
+          paymentStatus: "Paid",
+          orderStatus: "Delivered",
+          "items.$[].status": "Delivered",
+          updatedAt: new Date(),
           "payment.updatedAt": new Date(),
         },
         $unset: {
