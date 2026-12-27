@@ -1,5 +1,10 @@
+
 import type { Request, Response, NextFunction } from "express";
-import { createRemoteJWKSet, jwtVerify } from "jose";
+import {
+  createRemoteJWKSet,
+  jwtVerify,
+  decodeJwt,
+} from "jose";
 import { env } from "../config/env";
 
 const jwks = createRemoteJWKSet(
@@ -39,6 +44,13 @@ export async function verifyToken(
         message: "Authentication required",
       });
     }
+
+    const decoded = decodeJwt(token);
+
+    console.log("Actual JWT Issuer:", decoded.iss);
+    console.log("Actual JWT Audience:", decoded.aud);
+    console.log("Expected JWT Issuer:", env.JWT_ISSUER);
+    console.log("Expected JWT Audience:", env.JWT_AUDIENCE);
 
     const { payload } = await jwtVerify(token, jwks, {
       issuer: env.JWT_ISSUER,
