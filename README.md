@@ -1,76 +1,156 @@
 # PixelMart – Server
 
-The backend API of PixelMart, a full-stack digital marketplace. Built with Express.js, TypeScript, and MongoDB to support authentication, product management, orders, payments, and AI-powered features.
+PixelMart is a full-stack digital marketplace where buyers can purchase digital products and sellers can manage and sell their digital resources.
 
-## Live API
+This repository contains the backend API of PixelMart, built with Node.js, Express.js, TypeScript, and MongoDB.
 
-**Backend:** https://pixelmart-server-v2ib.onrender.com
+The server provides RESTful APIs for authentication verification, product management, shopping cart operations, orders, payments, digital downloads, reviews, seller management, and administrative operations.
+
+## 🚀 Live API
+
+**Backend API:** https://pixelmart-server-v2ib.onrender.com
 
 **Health Check:** https://pixelmart-server-v2ib.onrender.com/api/health
 
-## Repository
+**Server Repository:** https://github.com/mahadihasanph14-tech/PixelMart-Server
 
-https://github.com/mahadihasanph14-tech/PixelMart-Server
+**Client Repository:** https://github.com/mahadihasanph14-tech/PixelMart-Client
 
-## Features
+## ✨ Key Features
 
-- RESTful API architecture.
-- MongoDB database integration.
-- Better Auth JWT verification.
+### Authentication & Authorization
+- Better Auth integration.
+- JWT-based authentication verification.
+- JWKS-based token verification.
 - Role-based access control.
-- Buyer, Seller, and Admin functionality.
-- Product management.
+- Buyer, Seller, and Admin permissions.
+- Protected API routes.
+
+### Product Management
+- Create and manage digital products.
 - Product search and filtering.
-- Cart and wishlist management.
+- Category-based product discovery.
+- Product approval workflow.
+- Product status management.
+- Product rating and review statistics.
+
+### Buyer Operations
+- Shopping cart management.
+- Wishlist management.
 - Product comparison.
-- Order management.
-- Multi-vendor checkout support.
-- Stripe payment integration.
-- Stripe webhook handling.
-- Digital product download management.
+- Checkout session creation.
+- Order history.
+- Payment verification.
+- Digital product downloads.
 - Product reviews and ratings.
-- Seller applications.
-- Admin management and analytics.
+
+### Seller Operations
+- Seller application management.
+- Product listing management.
+- Order management.
+- Sales and earnings tracking.
+- Seller analytics.
+- Customer review management.
+- Public seller information.
+
+### Admin Operations
+- User management.
+- Seller application review.
+- Product approval and rejection.
+- Category management.
+- Order monitoring.
+- Platform overview and analytics.
+
+### Payment Integration
+- Stripe Checkout integration.
+- Payment status management.
+- Stripe webhook handling.
+- Payment completion and failure processing.
+- Order fulfillment handling.
+
+### AI Integration
+- Google Gemini API integration.
+- AI-powered product recommendations.
+- API rate limiting for AI requests.
+
+### Analytics
 - MongoDB aggregation pipelines.
-- Google Gemini AI recommendations.
-- Request validation and error handling.
-- API rate limiting.
+- Seller sales analytics.
+- Admin platform statistics.
+- Dashboard reporting data.
 
-## Technology Stack
+## 🛠️ Technologies Used
 
-- Node.js
-- Express.js
-- TypeScript
-- MongoDB
-- Mongoose
-- Better Auth
-- JOSE
-- Stripe
-- Google Gemini API
+| Technology | Purpose |
+|---|---|
+| Node.js | Runtime Environment |
+| Express.js | Backend Framework |
+| TypeScript | Type Safety |
+| MongoDB | Database |
+| Mongoose | Database Modeling |
+| Better Auth | Authentication |
+| JOSE | JWT Verification |
+| Stripe | Payment Processing |
+| Google Gemini | AI Integration |
+| Express Rate Limit | API Rate Limiting |
 
-## Installation
+## 📁 Project Structure
 
-Clone the repository:
+```text
+PixelMart-Server/
+├── src/
+│   ├── config/
+│   ├── middleware/
+│   ├── models/
+│   ├── modules/
+│   │   ├── admin/
+│   │   ├── ai/
+│   │   ├── cart/
+│   │   ├── categories/
+│   │   ├── comparison/
+│   │   ├── downloads/
+│   │   ├── orders/
+│   │   ├── payments/
+│   │   ├── products/
+│   │   ├── reviews/
+│   │   ├── users/
+│   │   └── ...
+│   ├── pipelines/
+│   ├── routes/
+│   ├── services/
+│   └── server.ts
+├── .env
+├── .gitignore
+├── package.json
+├── tsconfig.json
+└── README.md
+```
+
+## ⚙️ Installation & Setup
+
+### 1. Clone the Repository
 
 ```bash
 git clone https://github.com/mahadihasanph14-tech/PixelMart-Server.git
 ```
 
-Navigate to the project:
+### 2. Navigate to the Project
 
 ```bash
 cd PixelMart-Server
 ```
 
-Install dependencies:
+### 3. Install Dependencies
 
 ```bash
 npm install
 ```
 
-## Environment Variables
+### 4. Configure Environment Variables
 
 Create a `.env` file in the project root.
+
+Example:
 
 ```env
 NODE_ENV=development
@@ -94,32 +174,43 @@ STRIPE_SECRET_KEY=your_stripe_secret_key
 STRIPE_WEBHOOK_SECRET=your_stripe_webhook_secret
 ```
 
-Replace placeholder values with your actual credentials.
+Replace the placeholder values with your actual credentials.
 
-## Run Development Server
+Never commit `.env` files or expose private API keys.
+
+### 5. Run the Development Server
 
 ```bash
 npm run dev
 ```
 
-The backend will run at:
+The backend API runs at:
 
 http://localhost:5000
 
-## Production Build
+### 6. Build for Production
 
 ```bash
 npm run build
+```
+
+### 7. Start Production Server
+
+```bash
 npm start
 ```
 
-## API Health Check
+## 🔗 API Health Check
 
-Endpoint:
+**Endpoint:**
 
 ```http
 GET /api/health
 ```
+
+**Production URL:**
+
+https://pixelmart-server-v2ib.onrender.com/api/health
 
 Example response:
 
@@ -132,31 +223,75 @@ Example response:
 }
 ```
 
-## Deployment
+## 💳 Stripe Payment Processing
 
-The backend is deployed on Render.
+PixelMart uses Stripe Checkout to process digital product purchases.
 
-**Live API:** https://pixelmart-server-v2ib.onrender.com
+The backend is responsible for:
 
-**Hosting:** Render
+- Creating checkout sessions.
+- Validating cart items.
+- Processing payment webhook events.
+- Updating payment and order status.
+- Managing order fulfillment.
+
+## 🤖 AI Integration
+
+Google Gemini powers AI-based product recommendation functionality.
+
+The backend handles AI recommendation requests and applies rate limiting to protect the API.
+
+## 🗄️ Database
+
+PixelMart uses MongoDB Atlas for persistent data storage.
+
+The backend uses MongoDB models and aggregation pipelines to manage marketplace data and generate analytics.
+
+## 🌐 Deployment
+
+| Component | Platform |
+|---|---|
+| Backend API | Render |
+| Frontend | Netlify |
+| Database | MongoDB Atlas |
+
+**Production Backend:** https://pixelmart-server-v2ib.onrender.com
+
+**Frontend Website:** https://pixelmartservice.netlify.app/
+
+## 🔐 Security
+
+- Environment-based configuration.
+- JWT verification.
+- Role-based API authorization.
+- Protected backend routes.
+- Stripe webhook signature verification.
+- AI API rate limiting.
+- CORS configuration.
+- Sensitive credentials excluded from source control.
+
+## 👥 Related Project
+
+**PixelMart Client:** https://github.com/mahadihasanph14-tech/PixelMart-Client
+
+## 👨‍💻 Developer
+
+**Project:** PixelMart
+
+**Type:** Digital Marketplace
+
+**Backend:** Node.js + Express.js + TypeScript
 
 **Database:** MongoDB Atlas
 
-## Frontend Integration
+**Authentication:** Better Auth + JOSE
 
-The backend API is consumed by the PixelMart Next.js frontend.
+**Payment:** Stripe
 
-**Frontend:** https://pixelmartservice.netlify.app
+**AI:** Google Gemini
 
-**Client Repository:** https://github.com/mahadihasanph14-tech/PixelMart-Client
+**Deployment:** Render
 
-## Security
+---
 
-- Never commit `.env` files.
-- Keep database credentials and API keys private.
-- Use environment variables for sensitive configuration.
-- Configure CORS with the appropriate frontend origin.
-
-## Project
-
-**PixelMart – Digital Marketplace**
+**PixelMart – Discover, Create, and Sell Digital Products.**
